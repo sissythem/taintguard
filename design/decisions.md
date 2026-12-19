@@ -231,3 +231,107 @@ an instruction. An argument with no strings carries none of that.
 
 **Rules out, for now:** checking numbers. A number can still be untrusted data (an amount or an
 account number copied from an email), so a sink that takes one may need it later.
+
+## 2026-12-19: zod for the policy schema
+
+**Chosen:** zod 4.6.7, pinned exactly, to parse the policy file into a typed policy.
+
+**Why:** the plan already names zod for every boundary, and the MCP SDK 2.6.0 depends on zod 4.6.7,
+so pinning that version adds no second copy to the install. `z.strictObject` rejects unknown keys,
+a parse reports every problem rather than the first, and `z.toZod` checks a schema against a type
+written elsewhere (see "the policy lives in `src/policy/`" below).
+
+**Rules out:** hand-written validation, and a second schema library beside the SDK's.
+
+## 2026-12-19: the `yaml` package for the policy file, read in a restricted mode
+
+**Chosen:** `yaml` 2.9.1 (eemeli/yaml), pinned exactly. The policy is read as one YAML 1.2 document
+with the core schema and merge keys off, set outright rather than left to the version. Duplicate
+keys, keys that are lists or mappings, directives (`%YAML`, `%TAG`, even one that changes
+nothing), tags (`!!str`, `!!binary`, `!custom`), anchors and aliases are all refused with their
+line and column. Aliases are also refused when the document becomes data (`maxAliasCount: 0`), so
+nothing an alias points to is expanded. The file is read up to 64 KiB and must be UTF-8.
+
+**Why:** a policy only needs mappings, lists and text, and each refused feature can make a file
+mean something other than what it appears to say. In YAML 1.1, `no` reads as `false`, and a
+`%YAML 1.1` line asks for YAML 1.1. A tag changes a value's type. A chain of aliases (a "billion
+laughs" file) expands a few hundred bytes into billions of values. `js-yaml` 5 would also refuse
+duplicate keys, read YAML 1.2 by default and limit aliases. `yaml` was chosen over it because it
+collects every error in the file instead of throwing on the first, so a person sees them all at
+once; it keeps a document tree with each node's tag, anchor and position, so the refusals above
+need no parser of our own; and it has no dependencies, where `js-yaml` has one.
+
+**Rules out:** JSON or TOML for the policy. YAML is what the plan names, and it allows comments
+beside each rule. The refused features are not needed to write a policy.
+
+## 2026-12-19: the policy lives in `src/policy/`, checked against the core's `Sink` type
+
+**Chosen:** the policy file's schema and loader live in `src/policy/`, not `src/core/`, because they
+read a file and use zod and `yaml`. The core keeps the `Sink` type, and the schema's sink entry is
+wrapped in `z.toZod<Sink>()`, as is the whole policy in `z.toZod<Policy>()`, so `tsc` fails when
+either drifts from its type. `src/core/` may import only its own modules, which Biome now checks
+for any package, not only the MCP and model SDKs and Node, and for a `./` path that steps out
+through `..` or a percent-encoded dot.
+
+**Why:** the core must stay plain TypeScript over data, so the link has to point from the schema to
+the type. `z.toZod` demands the two types be equal. `schema satisfies z.ZodType<Sink>` only demands
+that the schema's output fit `Sink`, so adding `"warn"` to `whenUnproven`, or a new optional field,
+in the core would still pass. Both were tried on zod 4.6.7: `z.toZod` failed `tsc` on a widened
+union, a narrowed one, a new required field, a new optional field and a renamed field, while
+`satisfies` let the widened union and the new optional field through. `Policy` is written out as
+an interface, not taken from the schema with `z.output`, so its fields carry their meaning in doc
+comments and a reader of `policy.ts` meets the contract before the schema.
+
+**Rules out:** deriving `Sink` from the schema with `z.infer`, which would make the core import zod.
+
+## 2026-12-19: the policy file format
+
+**Chosen:** YAML whose keys are the TypeScript names, so there is no mapping layer to drift:
+`sources`, `sinks` (each with `tool`, `argument` and `whenUnproven`), `trustedTools` and
+`allowlist`. `sinks` is required and may not be empty, since a policy with no sinks guards nothing.
+The other lists may be left out, which only makes the policy stricter or its explanations shorter.
+Every field of a sink is required, so nobody gets `ask` or `block` by default. Every mapping
+rejects unknown keys. A sink's `argument` is a top-level argument name. The allowlist applies at
+every sink.
+
+The file is also refused when two entries contradict or repeat each other: a tool that is both a
+source and trusted, a trusted tool that has a sink (its output can repeat the values sent to it),
+the same sink twice (even with different `whenUnproven`), a repeated entry in any list, and a blank
+allowlist value, which would be trusted at every sink. A source may have a sink. Problems are
+reported together, each as `<file>: <path>: <what to fix>`, such as
+`policy.yaml: sinks[0].whenUnproven: must be "ask" or "block", not the text "warn"`, and the
+message lists the first 20. The checks run in stages (YAML, then the schema, then contradictions,
+then the upstream's tools), and each stage reports all of its problems before the next runs.
+
+**Why:** a typo in a security policy must stop the proxy starting, never be ignored or guessed at.
+Refusing repeats costs a person one edit, while guessing which of two sinks was meant could loosen
+the policy.
+
+**Rules out, for now:** per-sink allowlists, nested argument paths such as `to.address`, and
+patterns in tool names. The policy language in `design/overview.md` ("Where it goes next") is
+where those belong.
+
+## 2026-12-19: tool and argument names are checked against a tool list passed in as data
+
+**Chosen:** `checkPolicyAgainstTools(policy, tools, file)` checks each source, trusted tool, sink
+tool and sink argument against the `tools` of the upstream's `tools/list`, as the MCP SDK's `Tool`
+type, with every page merged. A tool's argument names are the keys of its
+`inputSchema.properties`, and a tool with no `properties` takes none. It returns the policy as a
+`CheckedPolicy`, a type only it can make, so piece 5 can require a checked policy in its types.
+An upstream that lists one name twice is refused with an `AmbiguousToolsError`, not a
+`PolicyError`, because the fault is the server's, not the file's. Piece 5 calls it at start-up
+with the live list and exits on either error. Piece 4 wires nothing into `src/proxy/` and adds no
+command-line flag.
+
+**Why:** names only mean something against a real server, and the list is data, so the check is a
+plain function that tests run without a server. The SDK has already parsed the list with the
+protocol's schemas (see "the pass-through forwards tools" above), so it is not parsed again here.
+
+**Rules out:** checking names inside `parsePolicy`, which would make reading a file need a running
+server; passing a live client to the check, which would tie the tests to the SDK's transport; and
+a schema of our own for the tool list.
+
+**Known gaps:** the check runs once. A tool the upstream adds or renames later is not rechecked,
+and the proxy does not relay `list_changed` (see "the pass-through forwards tools" above). An
+argument that a tool accepts without naming it in `properties` cannot be a sink, and piece 5 must
+not let such an argument past a sink tool unchecked (see the plan's edge cases).

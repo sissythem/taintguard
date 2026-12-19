@@ -30,6 +30,9 @@ these, so review them by hand:
   quarterly.
 - The `rhysd/actionlint` image tag and digest in `.github/workflows/ci.yml`: at least quarterly.
 
+Dependabot does bump `zod`, but keep it at the version the MCP SDK packages depend on, so the
+lockfile holds one copy: hold a `zod` bump until the SDK moves to it.
+
 ## Project rules
 
 Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
@@ -44,12 +47,13 @@ Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
   gone (Biome `noTsIgnore`), **and says why** on the same line (review).
 - **No `console` in `src/`.** The proxy speaks the stdio protocol on stdout, so one stray
   `console.log` corrupts the session. (Biome `noConsole`)
-- **`src/core/` imports no MCP SDK, model SDK or Node module** (`@modelcontextprotocol/*`,
-  `@anthropic-ai/*`, `node:*`) **and uses no Node global** such as `process`, `Buffer`, `fetch` or
+- **`src/core/` imports only its own modules**: no package (the MCP and model SDKs, zod, the YAML
+  parser) and no Node module, **and uses no Node global** such as `process`, `Buffer`, `fetch` or
   the timers. Proxy mode and the later runtime mode share the core, so it stays plain TypeScript
-  over data. (Biome `noRestrictedImports`, `useNodejsImportProtocol` and `noRestrictedGlobals`;
-  `tsc` with `src/core/tsconfig.json`, which loads no `@types`, so a Node global there is an
-  unknown name)
+  over data. Code that reads files or parses with a schema, such as `src/policy/`, sits outside it
+  and depends on it, never the other way. (Biome `noRestrictedImports`, `useNodejsImportProtocol`
+  and `noRestrictedGlobals`; `tsc` with `src/core/tsconfig.json`, which loads no `@types`, so a
+  Node global there is an unknown name)
 - **No dropped promises.** A promise nobody awaits would swallow a failed upstream tool call, and
   the agent would get no answer and no error. (Biome `noFloatingPromises`)
 - **Named exports only**, so a search for a name finds every use. Config files that a tool needs

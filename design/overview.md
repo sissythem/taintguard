@@ -41,8 +41,9 @@ origin is known to be trusted, or when a person approves it.
 
 - **Trusted:** the person using the agent, the policy, the host that starts taintguard, and tools
   the policy marks as trusted.
-- **Untrusted:** output of tools marked as sources (email, web, tickets), and anything derived
-  from it, including model output written after reading it.
+- **Untrusted:** the output of every tool the policy does not mark as trusted (email, web,
+  tickets), and anything derived from it, including model output written after reading it. Tools
+  the policy names as sources are recorded so a block can say where a value came from.
 - **The attack:** untrusted text steers the agent into a tool call that sends data out or acts
   with the person's authority.
 - **Out of scope:** a malicious MCP server binary, a compromised host, and attacks that need no
@@ -55,8 +56,8 @@ Plain TypeScript with no MCP, model or I/O code, so both modes use it and it is 
 - **Label:** where a value came from: `trusted`, with the reason, or `untrusted`, with the tool
   calls it came from, or an unknown origin when nothing explains it. A value built from several
   inputs takes the least trusted label.
-- **Policy:** which tools are sources, which tool arguments are sinks, and what a sink accepts:
-  trusted only, or untrusted with a person's approval. Unknown tools and arguments fail at start.
+- **Sink:** a tool argument the policy guards, and what it accepts when a value is not proven
+  trusted: a person's approval (`ask`) or nothing (`block`).
 - **Provenance store:** the trusted values and the untrusted outputs seen in a session. Untrusted
   outputs are capped by size, oldest dropped first, and each drop is reported for the log.
 - **Decision:** `allow`, `ask` or `block`, with the rule and the provenance behind it. An object or
@@ -64,6 +65,15 @@ Plain TypeScript with no MCP, model or I/O code, so both modes use it and it is 
   decides it.
 - **Decision log:** one JSON line per decision, to stderr or a file. Never to stdout, which
   carries the stdio protocol.
+
+## The policy
+
+A YAML file that says which tool arguments are sinks and what each accepts, which tools are
+trusted, which values are trusted everywhere, and which tools are sources, named so a block can
+say where a value came from. It lives outside the core, in `src/policy/`, because reading it needs
+a file, zod and a YAML parser; its sink entries are checked against the core's `Sink` type at
+compile time, so the two cannot drift. Unknown keys, contradictions and unknown tools or arguments
+fail at start. The format is in the README.
 
 ## Proxy mode
 
@@ -145,6 +155,17 @@ These are documented in the README as well as here.
   rare and specific: the tool, the argument, the value and where it came from.
 - **Proxy mode depends on the host** to declare trusted values. Without that it stays safe but
   asks more often.
+- **The policy names arguments a tool declares.** An argument a tool takes without declaring it
+  in its input schema (`To` beside `to`, or any name its schema's `additionalProperties` allows)
+  matches no sink. The interceptor must treat such an argument to a sink tool as unproven, or
+  block it.
+- **A trusted tool that echoes its input launders it.** If a trusted tool's output repeats what it
+  was sent, an untrusted value goes in and comes back trusted. The policy refuses a trusted tool
+  that has a sink, but only the person can tell which other tools echo, so `trustedTools` must
+  list only tools whose output they control.
+- **A hostile upstream can offer lookalike tools.** Names are matched exactly, so `send_email`
+  with a zero-width space, a Cyrillic `е` or different case is another tool, with no sink. The
+  policy check proves that the names it lists exist, not that no twin exists beside them.
 
 ## Where it goes next
 
@@ -160,5 +181,5 @@ These are documented in the README as well as here.
 ## Where we are
 
 The proxy passes one upstream server's tools through unchanged, over stdio, to hosts on either
-protocol era. The core is built and unit-tested on its own; the policy and the interceptor that
-connect it to the proxy come next, in `plans/2026-12-19-first-slice.md`.
+protocol era. The core and the policy are built and unit-tested on their own; the interceptor that
+connects them to the proxy comes next, in `plans/2026-12-19-first-slice.md`.

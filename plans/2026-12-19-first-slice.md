@@ -10,7 +10,7 @@ mode gets its own plan once the core exists.
 ## Goals
 
 - A stdio MCP proxy that passes tools through unchanged.
-- The core: labels, policy, provenance store and decisions (`allow`, `ask`, `block`).
+- The core: labels, provenance store and decisions (`allow`, `ask`, `block`).
 - A policy file with one source (`read_email`) and one sink (`send_email.to`).
 - Sink arguments allowed only when proven trusted; otherwise an approval through MCP elicitation,
   or a block with `isError: true` when the client cannot elicit.
@@ -27,8 +27,9 @@ publishing to npm.
 
 ## What exists today
 
-Pieces 1 to 3: the tooling, a pass-through proxy in `src/proxy/` tested on both protocol eras,
-and the core in `src/core/` with unit tests. The policy and the interceptor are not built.
+Pieces 1 to 4: the tooling, a pass-through proxy in `src/proxy/` tested on both protocol eras,
+the core in `src/core/`, and the policy file's parser and tool check in `src/policy/`, each with
+unit tests. The interceptor that wires the core and the policy into the proxy is not built.
 
 ## Decisions taken
 
@@ -70,13 +71,18 @@ Each piece is one pull request that leaves `main` working.
 
 - **Changes:** a YAML file parsed with a zod schema into typed policy: sources, sinks, whether a
   sink accepts approval, trusted tools and the allowlist. Unknown tool or argument names fail at
-  start-up. The schema's sink entry and the core's `Sink` type are derived one from the other, so
-  they cannot drift.
+  start-up. The schema's sink entry is checked at compile time against the core's `Sink` type
+  (`z.toZod`), so they cannot drift.
 - **Done when:** tests cover a valid file, a missing field and an unknown tool.
 
 ### 5. Interceptor, approvals and decision log
 
-- **Changes:** wire core and policy into the proxy. Record source outputs, decide on each sink
+- **Changes:** wire core and policy into the proxy. Read the policy file named on the command line
+  with `readPolicyFile`, check it with `checkPolicyAgainstTools` against the upstream's
+  `tools/list`, every page fetched and merged first, and exit on a `PolicyError` or an
+  `AmbiguousToolsError`. Take the policy as the `CheckedPolicy` that check returns, so an
+  unchecked policy cannot reach the interceptor. Record each allowlist value with
+  `recordTrusted`. Record source outputs, decide on each sink
   argument, then ask or block with `isError: true`. To ask, the `tools/call` handler returns an
   `input_required` result holding an elicitation request; the SDK sends it as
   `elicitation/create` to clients on the 2025 protocol. Implement `taintguard/declare_trusted`.
@@ -104,6 +110,16 @@ Each piece is one pull request that leaves `main` working.
 - stdout carries the protocol: any stray `console.log` breaks it. Lint rule against `console` in
   `src/`.
 - The SDK's in-memory pairing only covers 2025-era connections; test over stdio as well.
+- An argument a sink tool takes without declaring it (`To` beside `to`, or one its schema's
+  `additionalProperties` allows) matches no sink. The interceptor must treat any undeclared
+  argument to a sink tool as unproven, or block it.
+- A trusted tool that repeats its input in its output turns an untrusted value into a trusted
+  one. The policy refuses a trusted tool with a sink; the README warns about the rest.
+- A hostile upstream can list lookalikes of a sink tool (`send_email` with a zero-width space, a
+  Cyrillic `е`, `Send_Email`). Names match exactly, so a twin has no sink: decide what the
+  interceptor does with a call to a tool the policy does not name.
+- `tools/list` is paged: fetch every page and merge them before checking the policy, or a sink on
+  a later page reads as unknown.
 
 ## How we know it works
 
@@ -116,7 +132,7 @@ email server.
 | ------------------------------------------ | ----------- | --- |
 | 1. Tooling                                 | done        | #4  |
 | 2. Pass-through proxy                      | done        | #7  |
-| 3. Core                                    | in review   | #8  |
-| 4. Policy configuration                    | not started |     |
+| 3. Core                                    | done        | #8  |
+| 4. Policy configuration                    | in review   | #9  |
 | 5. Interceptor, approvals and decision log | not started |     |
 | 6. Scenario, README and demo               | not started |     |
