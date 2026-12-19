@@ -137,6 +137,21 @@ describe("explainFindings", () => {
     expect(explanation).toContain(`"${"x".repeat(80)}" (cut short)`);
   });
 
+  it("names a number or a boolean, so it is not read as a string", () => {
+    expect(explainFindings(decide({ to: 12345 }))).toEqual([
+      'the argument "to" holds the number 12345, which is not proven trusted; no declaration or recorded tool output explains it',
+    ]);
+    expect(explainFindings(decide({ to: [true] }))).toEqual([
+      'the value at "to[0]" holds the boolean true, which is not proven trusted; no declaration or recorded tool output explains it',
+    ]);
+  });
+
+  it("keeps a newline or a control character in a value visible", () => {
+    expect(explainFindings(decide({ to: "a\nb\u0007" }))).toEqual([
+      'the argument "to" holds "a\\nb\\u0007", which is not proven trusted; no declaration or recorded tool output explains it',
+    ]);
+  });
+
   it("explains a call to an unlisted tool", () => {
     expect(explainFindings(decideUnlistedToolCall("Send_Message"))).toEqual([
       'the tool "Send_Message" was not in the upstream server\'s tool list when taintguard started, so no policy covers it',

@@ -2,6 +2,7 @@
 // to a sink: each sink argument, any argument the tool does not declare, and whether the tool is
 // one the proxy checked at all. The strictest finding decides the call.
 import { type ArgumentDecision, decideArgument, type Sink } from "./decision.ts";
+import { describeError } from "./error-text.ts";
 import type { ProvenanceStore } from "./provenance-store.ts";
 
 /** What the policy and the upstream's tool list say about one tool's arguments. */
@@ -105,8 +106,4 @@ function strictest(findings: readonly CallFinding[]): CallDecisionKind {
 
 function kindOf(finding: CallFinding): CallDecisionKind {
   return finding.kind === "argument" ? finding.decision.kind : "block";
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

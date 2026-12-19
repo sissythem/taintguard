@@ -45,7 +45,12 @@ function explainFinding(finding: CallFinding): string[] {
 function explainUnproven(argument: string, leaf: UnprovenLeaf): string {
   const where = describeLeaf(argument, leaf);
   const origins = leaf.label.origins.map(describeOrigin).join(" and ");
-  return `${where} holds ${quote(leaf.value)}, which is not proven trusted; ${origins}`;
+  return `${where} holds ${describeValue(leaf)}, which is not proven trusted; ${origins}`;
+}
+
+/** A string is quoted; a number or boolean is named, so `12345` is not read as `"12345"`. */
+function describeValue(leaf: UnprovenLeaf): string {
+  return leaf.scalar === undefined ? quote(leaf.value) : `the ${leaf.scalar} ${leaf.value}`;
 }
 
 function describeLeaf(argument: string, leaf: UnprovenLeaf): string {

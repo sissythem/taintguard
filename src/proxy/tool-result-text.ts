@@ -3,7 +3,7 @@
 // tool's strings become trusted values, which must match a whole value exactly, so it takes each
 // whole string and nothing loosely joined.
 import type { CallToolResult, ContentBlock } from "@modelcontextprotocol/client";
-import { stringLeaves } from "../core/string-leaves.ts";
+import { type TextParts, valueTexts } from "../core/value-texts.ts";
 
 /**
  * All the text of a source's result, one part per line: each text block, the text of each
@@ -24,9 +24,11 @@ export function untrustedTextOf(result: CallToolResult): string {
 
 /**
  * The strings of a trusted tool's result that may become trusted values: each text block and each
- * embedded text resource as a whole, the strings inside any of them that is JSON, and the string
- * values of the structured content. An error result yields none, because an error message often
- * repeats what the call sent and is not the tool's answer.
+ * embedded text resource as a whole, the values inside any of them that is JSON, and the values of
+ * the structured content. Numbers count, as their JSON text, so a trusted account number can reach
+ * a sink as a number or a string; booleans count too. Strings that are themselves JSON are split
+ * again, the same way `selectTrustedStrings` splits the call's arguments. An error result yields
+ * none, because an error message often repeats what the call sent and is not the tool's answer.
  *
  * Keys are left out: they name fields, and trusting them would trust words the person never meant
  * as values. Resource link fields are left out: they point at content rather than being it.
@@ -35,10 +37,8 @@ export function trustedCandidatesOf(result: CallToolResult): string[] {
   if (result.isError === true) {
     return [];
   }
-  const texts = result.content.flatMap(wholeText);
   return [
-    ...texts,
-    ...texts.flatMap((text) => structuredStrings(parseJson(text), "values")),
+    ...result.content.flatMap(wholeText).flatMap((text) => structuredStrings(text, "values")),
     ...structuredStrings(result.structuredContent, "values"),
   ];
 }
@@ -69,24 +69,13 @@ function wholeText(block: ContentBlock): string[] {
 }
 
 /**
- * The strings inside a JSON value. Content too deep to walk yields none: for a source that only
- * loses an explanation, and for a trusted tool it trusts nothing, which is the safe side.
+ * The texts inside a JSON value (`valueTexts`). Content too deep to split yields none: for a source
+ * that only loses an explanation, and for a trusted tool it trusts less, which is the safe side.
  */
-function structuredStrings(value: unknown, parts: "keys-and-values" | "values"): string[] {
+function structuredStrings(value: unknown, parts: TextParts): string[] {
   try {
-    return stringLeaves(value)
-      .filter((leaf) => parts === "keys-and-values" || leaf.part === "value")
-      .map((leaf) => leaf.value);
+    return valueTexts(value, parts);
   } catch {
     return [];
-  }
-}
-
-/** The value a JSON text holds, or `undefined` when the text is not JSON. */
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
   }
 }
