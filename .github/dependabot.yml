@@ -19,6 +19,10 @@ updates:
       default-days: 7
     commit-message:
       prefix: chore(deps)
+    ignore:
+      # Node's types follow the Node major version in `engines.node`; both move by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         update-types: [minor, patch]

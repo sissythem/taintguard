@@ -27,7 +27,8 @@ publishing to npm.
 
 ## What exists today
 
-`README.md`, `design/overview.md`, `design/decisions.md` and this plan. No code.
+The tooling (`pnpm check` and CI) and a pass-through proxy in `src/proxy/`, tested over stdio
+against a mock upstream on both protocol eras. No core, policy or interceptor yet.
 
 ## Decisions taken
 
@@ -60,7 +61,8 @@ Each piece is one pull request that leaves `main` working.
 ### 3. Core
 
 - **Changes:** `src/core/` with no MCP or I/O imports: labels, label combining (least trusted
-  wins), provenance store, decisions, and the matcher that explains blocks.
+  wins), provenance store, decisions, and the matcher that explains blocks. Give `src/core/` its
+  own `tsconfig.json` with `types: []`, so `tsc` rejects Node globals there, as Biome already does.
 - **Done when:** unit tests cover trusted, untrusted and mixed values, case and Unicode variants,
   and every decision type.
 
@@ -74,10 +76,12 @@ Each piece is one pull request that leaves `main` working.
 ### 5. Interceptor, approvals and decision log
 
 - **Changes:** wire core and policy into the proxy. Record source outputs, decide on each sink
-  argument, ask through elicitation or block with `isError: true`. Implement
-  `taintguard/declare_trusted`. Decision log to stderr or a file path.
-- **Done when:** proxy-level tests show allow, ask (accepted and declined), block without
-  elicitation support, and a log line for each.
+  argument, then ask or block with `isError: true`. To ask, the `tools/call` handler returns an
+  `input_required` result holding an elicitation request; the SDK sends it as
+  `elicitation/create` to clients on the 2025 protocol. Implement `taintguard/declare_trusted`.
+  Decision log to stderr or a file path.
+- **Done when:** proxy-level tests show allow, ask (accepted and declined) on both protocol eras,
+  block without elicitation support, and a log line for each.
 
 ### 6. Scenario, README and demo
 
@@ -106,7 +110,7 @@ email server.
 | Piece                                      | State       | PR  |
 | ------------------------------------------ | ----------- | --- |
 | 1. Tooling                                 | done        | #4  |
-| 2. Pass-through proxy                      | not started |     |
+| 2. Pass-through proxy                      | in review   | #7  |
 | 3. Core                                    | not started |     |
 | 4. Policy configuration                    | not started |     |
 | 5. Interceptor, approvals and decision log | not started |     |
