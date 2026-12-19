@@ -47,7 +47,9 @@ Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
 - **`src/core/` imports no MCP SDK, model SDK or Node module** (`@modelcontextprotocol/*`,
   `@anthropic-ai/*`, `node:*`) **and uses no Node global** such as `process`, `Buffer`, `fetch` or
   the timers. Proxy mode and the later runtime mode share the core, so it stays plain TypeScript
-  over data. (Biome `noRestrictedImports`, `useNodejsImportProtocol` and `noRestrictedGlobals`)
+  over data. (Biome `noRestrictedImports`, `useNodejsImportProtocol` and `noRestrictedGlobals`;
+  `tsc` with `src/core/tsconfig.json`, which loads no `@types`, so a Node global there is an
+  unknown name)
 - **No dropped promises.** A promise nobody awaits would swallow a failed upstream tool call, and
   the agent would get no answer and no error. (Biome `noFloatingPromises`)
 - **Named exports only**, so a search for a name finds every use. Config files that a tool needs
