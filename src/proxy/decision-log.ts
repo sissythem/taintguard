@@ -17,7 +17,11 @@ export type DecisionLogEntry =
       readonly kind: "call";
       readonly call: ToolCall;
       readonly decision: CallDecisionKind;
-      readonly outcome: "forwarded" | "blocked";
+      /**
+       * `allowed`: the call is about to be sent upstream (the line is written first, so it says
+       * nothing of whether the upstream answered). `blocked`: it was never sent.
+       */
+      readonly outcome: "allowed" | "blocked";
       /** What the model was told, for a blocked call. */
       readonly reason?: string;
       readonly findings: readonly CallFinding[];

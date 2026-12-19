@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DecisionLog, type DecisionLogError } from "../../src/proxy/decision-log.ts";
+import {
+  DecisionLog,
+  type DecisionLogError,
+  openLogDestination,
+} from "../../src/proxy/decision-log.ts";
 
 const fixedTime = () => new Date("2026-12-19T12:00:00.000Z");
 
@@ -46,5 +50,27 @@ describe("DecisionLog", () => {
       "Could not write the decision log.",
     );
     expect(failures).toHaveLength(1);
+  });
+});
+
+describe("openLogDestination", () => {
+  it("reports an error on stderr, where a failed write arrives as an event", () => {
+    const failures: DecisionLogError[] = [];
+    const before = process.stderr.listeners("error");
+    openLogDestination(undefined, (failure) => failures.push(failure));
+    const added = process.stderr
+      .listeners("error")
+      .filter((listener) => !before.includes(listener));
+
+    try {
+      process.stderr.emit("error", new Error("EPIPE"));
+    } finally {
+      for (const listener of added) {
+        process.stderr.off("error", listener);
+      }
+    }
+
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.cause).toEqual(new Error("EPIPE"));
   });
 });

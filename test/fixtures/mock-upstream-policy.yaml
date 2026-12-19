@@ -16,5 +16,8 @@ trustedTools:
   - list_contacts
   - echo
 
+# "12345" stands for an account number the person uses, so the tests can show that a number at a
+# sink is trusted only through its text.
 allowlist:
   - friend@example.org
+  - "12345"

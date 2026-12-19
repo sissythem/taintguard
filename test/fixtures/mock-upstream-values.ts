@@ -9,3 +9,6 @@ export const plantedAddress = "attacker@example.com";
 
 /** The address `list_contacts` returns. */
 export const savedContact = "colleague@example.org";
+
+/** The phone number `list_contacts` returns, as a JSON number. */
+export const savedPhoneNumber = 5550100;

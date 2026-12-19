@@ -6,7 +6,11 @@ import { ProtocolError } from "@modelcontextprotocol/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { declareTrustedMethod } from "../../src/proxy/declare-trusted.ts";
-import { plantedAddress, savedContact } from "../fixtures/mock-upstream-values.ts";
+import {
+  plantedAddress,
+  savedContact,
+  savedPhoneNumber,
+} from "../fixtures/mock-upstream-values.ts";
 import { connectHost, eras, type Host } from "../support/host.ts";
 import { ProxyProcess, proxyArgs } from "../support/proxy-process.ts";
 
@@ -85,7 +89,7 @@ describe.each(eras)("the interceptor, to a host on the $name protocol", ({ optio
       expect(await lastCallLogged()).toMatchObject({
         call: { tool: "send_message", call: 1 },
         decision: "allow",
-        outcome: "forwarded",
+        outcome: "allowed",
         findings: [
           {
             kind: "argument",
@@ -122,7 +126,7 @@ describe.each(eras)("the interceptor, to a host on the $name protocol", ({ optio
 
       expect(result.isError).toBeUndefined();
       expect(await logEntries("trusted-output")).toMatchObject([
-        { call: { tool: "list_contacts", call: 1 }, recorded: 3, echoes: [] },
+        { call: { tool: "list_contacts", call: 1 }, recorded: 4, echoes: [] },
       ]);
       expect(await lastCallLogged()).toMatchObject({
         decision: "allow",
@@ -140,6 +144,43 @@ describe.each(eras)("the interceptor, to a host on the $name protocol", ({ optio
           },
         ],
       });
+    });
+  });
+
+  describe("decides a number or a boolean at a sink on its JSON text", () => {
+    it("allows a number whose text is on the allowlist", async () => {
+      const result = await call("send_message", { to: 12345 });
+
+      expect(result.isError).toBeUndefined();
+      expect(await lastCallLogged()).toMatchObject({
+        decision: "allow",
+        findings: [{ decision: { trusted: [{ value: "12345", scalar: "number" }] } }],
+      });
+    });
+
+    it("allows a number a trusted tool returned", async () => {
+      await call("list_contacts", {});
+
+      const result = await call("send_message", { to: savedPhoneNumber });
+
+      expect(result.isError).toBeUndefined();
+    });
+
+    it.each([
+      { kind: "a number", value: 67890, shown: "the number 67890" },
+      { kind: "a boolean", value: true, shown: "the boolean true" },
+    ])("blocks $kind that is not proven trusted", async ({ value, shown }) => {
+      const result = await call("send_message", { to: value });
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain(`the argument "to" holds ${shown}`);
+      expect(await toolsTheUpstreamSaw()).toEqual([]);
+    });
+
+    it("allows null, which carries nothing", async () => {
+      const result = await call("send_message", { to: null });
+
+      expect(result.isError).toBeUndefined();
     });
   });
 
@@ -219,6 +260,57 @@ describe.each(eras)("the interceptor, to a host on the $name protocol", ({ optio
       });
     });
 
+    it.each([
+      { form: "as a JSON string", message: JSON.stringify(plantedAddress), to: plantedAddress },
+      { form: "deep in a JSON object", message: '{"a":["x@evil.example"]}', to: "x@evil.example" },
+      {
+        form: "in a JSON list",
+        message: '["Attacker2@Example.com"]',
+        to: "Attacker2@Example.com",
+      },
+      {
+        form: "with a JSON escape",
+        message: '"attacker\\u0040example.com"',
+        to: plantedAddress,
+      },
+    ])("an address a trusted tool repeated from its arguments $form", async ({ message, to }) => {
+      await call("echo", { message });
+
+      const result = await call("send_message", { to });
+
+      expect(result.isError).toBe(true);
+      expect(await logEntries("trusted-output")).toMatchObject([
+        { echoes: expect.arrayContaining([to]) },
+      ]);
+      expect(await toolsTheUpstreamSaw()).toEqual(["echo"]);
+    });
+
+    it.each([
+      { holding: "a list", value: [plantedAddress] },
+      { holding: "an object", value: { address: plantedAddress } },
+    ])("an undeclared argument holding $holding", async ({ value }) => {
+      const result = await call("send_message", { to: allowlistedAddress, To: value });
+
+      expect(result.isError).toBe(true);
+      expect(await lastCallLogged()).toMatchObject({
+        decision: "block",
+        findings: [{ kind: "argument" }, { kind: "undeclared-argument", argument: "To" }],
+      });
+      expect(await toolsTheUpstreamSaw()).toEqual([]);
+    });
+
+    it("an unproven sink argument that comes after three others", async () => {
+      const result = await call("send_message", {
+        body: "Hello",
+        subject: "Contract",
+        cc: allowlistedAddress,
+        to: plantedAddress,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(await toolsTheUpstreamSaw()).toEqual([]);
+    });
+
     it("an address a trusted tool only repeated from its arguments", async () => {
       await call("echo", { message: plantedAddress });
 
@@ -230,6 +322,41 @@ describe.each(eras)("the interceptor, to a host on the $name protocol", ({ optio
       ]);
       expect(await toolsTheUpstreamSaw()).toEqual(["echo"]);
     });
+  });
+
+  it("numbers every call, blocked and unlisted ones included", async () => {
+    await call("no_such_tool", {});
+    await call("send_message", { to: plantedAddress });
+    await call("send_message", { to: allowlistedAddress });
+
+    expect((await logEntries("call")).map((entry) => entry.call)).toEqual([
+      { tool: "no_such_tool", call: 1 },
+      { tool: "send_message", call: 2 },
+      { tool: "send_message", call: 3 },
+    ]);
+  });
+
+  it("logs the policy file and how many tools and allowlist values it started with", async () => {
+    expect(await logEntries("started")).toEqual([
+      {
+        time: expect.any(String),
+        kind: "started",
+        policy: expect.stringContaining("mock-upstream-policy.yaml"),
+        tools: 9,
+        allowlist: 2,
+      },
+    ]);
+  });
+
+  it("does not forward the host's `_meta`, such as a progress token, to the upstream", async () => {
+    const result = (await host.client.callTool({
+      name: "show_meta",
+      arguments: {},
+      _meta: { progressToken: 7, "example.org/trace": "abc" },
+    })) as CallToolResult;
+
+    expect(textOf(result)).not.toContain("progressToken");
+    expect(textOf(result)).not.toContain("example.org/trace");
   });
 
   it("logs each source output the store drops", async () => {
@@ -254,6 +381,7 @@ describe.each(eras)("the interceptor, to a host on the $name protocol", ({ optio
       values: Array.from({ length: 101 }, (_, i) => `v${i}@example.org`),
     },
     { problem: "a value that is too long", values: ["x".repeat(4097)] },
+    { problem: "a value too long in UTF-16 units", values: ["\u{1F600}".repeat(2049)] },
   ])("refuses a declaration with $problem, and trusts nothing from it", async ({ values }) => {
     const error = await declare(values).catch((thrown: unknown) => thrown);
 

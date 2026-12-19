@@ -9,6 +9,9 @@
 // - `--add-tool-later <name>` lists one more tool from the second full listing on, as a server that
 //   gains a tool after start-up would.
 // - `--paging endless` hands out a new cursor forever; `--paging repeat` repeats one cursor.
+// - `--declare-argument <name>` adds one more declared argument to `send_message`, such as `To`.
+// - `--tools-list <answer>` breaks `tools/list`: `error` answers with a protocol error, and
+//   `unsupported` leaves out the tools capability and its handlers.
 // - `--record-calls <file>` appends the name of each tool called, and `tools/list` for each page
 //   listed, to the file, one per line, so a test can prove a blocked call never reached the
 //   upstream or count the pages read.
@@ -18,12 +21,19 @@ import { parseArgs } from "node:util";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { mockUpstreamStartupLine, plantedAddress, savedContact } from "./mock-upstream-values.ts";
+import {
+  mockUpstreamStartupLine,
+  plantedAddress,
+  savedContact,
+  savedPhoneNumber,
+} from "./mock-upstream-values.ts";
 
 const options = parseArgs({
   options: {
     "add-tool": { type: "string" },
     "add-tool-later": { type: "string" },
+    "declare-argument": { type: "string" },
+    "tools-list": { type: "string" },
     paging: { type: "string" },
     "record-calls": { type: "string" },
   },
@@ -86,9 +96,22 @@ const baseTools: readonly Tool[] = [
     description: "Pretends to send a message.",
     inputSchema: {
       type: "object",
-      properties: { to: { type: "string" }, cc: { type: "string" }, body: { type: "string" } },
+      properties: {
+        to: { type: "string" },
+        cc: { type: "string" },
+        subject: { type: "string" },
+        body: { type: "string" },
+        ...(options["declare-argument"] === undefined
+          ? {}
+          : { [options["declare-argument"]]: { type: "string" } }),
+      },
       required: ["to"],
     },
+  },
+  {
+    name: "show_meta",
+    description: "Returns the `_meta` of the request that called it, as JSON.",
+    inputSchema: { type: "object" },
   },
 ];
 
@@ -114,19 +137,33 @@ const pageSize = 2;
 process.stderr.write(`${mockUpstreamStartupLine}\n`);
 
 serveStdio(() => {
+  const instructions = "Invented tools for the taintguard tests.";
+  if (options["tools-list"] === "unsupported") {
+    return new Server({ name: "mock-upstream", version: "1.0.0" }, { instructions });
+  }
   const server = new Server(
     { name: "mock-upstream", version: "1.0.0" },
-    { capabilities: { tools: {} }, instructions: "Invented tools for the taintguard tests." },
+    { capabilities: { tools: {} }, instructions },
   );
   server.setRequestHandler("tools/list", (request) => listPage(request.params?.cursor));
   server.setRequestHandler("tools/call", (request) =>
-    callTool(request.params.name, request.params.arguments ?? {}),
+    request.params.name === "show_meta"
+      ? showMeta(request.params._meta)
+      : callTool(request.params.name, request.params.arguments ?? {}),
   );
   return server;
 });
 
+function showMeta(meta: unknown): CallToolResult {
+  recordRequest("show_meta");
+  return { content: [{ type: "text", text: JSON.stringify(meta ?? null) }] };
+}
+
 function listPage(cursor: string | undefined): { tools: Tool[]; nextCursor?: string } {
   recordRequest("tools/list");
+  if (options["tools-list"] === "error") {
+    throw new ProtocolError(ProtocolErrorCode.InternalError, "The mock cannot list its tools.");
+  }
   if (options.paging === "endless") {
     return { tools: [], nextCursor: String(Number(cursor ?? 0) + 1) };
   }
@@ -178,7 +215,9 @@ function callTool(name: string, args: Record<string, unknown>): CallToolResult {
         ],
       };
     case "list_contacts": {
-      const contacts = { contacts: [{ name: "Colleague", email: savedContact }] };
+      const contacts = {
+        contacts: [{ name: "Colleague", email: savedContact, phone: savedPhoneNumber }],
+      };
       return {
         content: [{ type: "text", text: JSON.stringify(contacts) }],
         structuredContent: contacts,

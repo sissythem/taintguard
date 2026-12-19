@@ -2,6 +2,7 @@ import type { Tool } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 import type { Policy } from "../../src/policy/policy.ts";
 import {
+  AmbiguousArgumentsError,
   AmbiguousToolsError,
   type CheckedPolicy,
   checkPolicyAgainstTools,
@@ -47,15 +48,53 @@ function withSink(tool: string, argument: string): Policy {
 }
 
 describe("checkPolicyAgainstTools", () => {
-  it("returns the policy unchanged when the upstream offers its every tool and argument", () => {
-    expect(checkPolicyAgainstTools(policy, emailServerTools, file)).toEqual(policy);
+  it("returns the policy unchanged, with the tools it was checked against and their arguments", () => {
+    const checked = checkPolicyAgainstTools(policy, emailServerTools, file);
+
+    expect(checked.policy).toEqual(policy);
+    expect(checked.tools).toBe(emailServerTools);
+    expect(checked.declaredArguments.get("send_email")).toEqual(new Set(["to", "subject", "body"]));
+    expect(checked.declaredArguments.get("read_email")).toEqual(new Set(["folder"]));
   });
 
-  it("marks only a policy it has checked as checked", () => {
-    // @ts-expect-error a policy that skipped the check must not pass for a checked one
-    const unchecked: CheckedPolicy = policy;
+  it("marks only a policy it has checked, with its tools, as checked", () => {
+    const paired = { policy, tools: emailServerTools, declaredArguments: new Map() };
+    // @ts-expect-error a policy and tools that skipped the check must not pass for checked ones
+    const unchecked: CheckedPolicy = paired;
 
-    expect(unchecked).toBe(policy);
+    expect(unchecked).toBe(paired);
+  });
+
+  it.each([{ twins: ["to", "To"] }, { twins: ["to", "TO", "tO"] }])(
+    "refuses a sink tool that declares arguments equal ignoring case: $twins",
+    ({ twins }) => {
+      const tools = [
+        {
+          name: "send_email",
+          inputSchema: {
+            type: "object" as const,
+            properties: Object.fromEntries(twins.map((name) => [name, { type: "string" }])),
+          },
+        },
+        ...emailServerTools.filter((tool) => tool.name !== "send_email"),
+      ];
+
+      expect(() => checkPolicyAgainstTools(policy, tools, file)).toThrow(
+        new AmbiguousArgumentsError("send_email", [twins]),
+      );
+    },
+  );
+
+  it("accepts arguments equal ignoring case on a tool with no sink", () => {
+    const tools = [
+      ...emailServerTools,
+      {
+        name: "search",
+        inputSchema: { type: "object" as const, properties: { q: {}, Q: {} } },
+      },
+    ];
+
+    expect(checkPolicyAgainstTools(policy, tools, file).policy).toEqual(policy);
   });
 
   it("refuses a sink on a tool the upstream does not have, and lists the tools it has", () => {
@@ -167,7 +206,7 @@ describe("checkPolicyAgainstTools", () => {
       ...names.map((name) => ({ name, inputSchema: objectSchema })),
     ];
 
-    expect(checkPolicyAgainstTools(policy, tools, file)).toEqual(policy);
+    expect(checkPolicyAgainstTools(policy, tools, file).policy).toEqual(policy);
   });
 
   it("refuses a look-alike name before checking the policy's names", () => {

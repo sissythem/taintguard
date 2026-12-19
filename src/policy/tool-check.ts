@@ -10,12 +10,23 @@ import { PolicyError, type Problem } from "./policy-error.ts";
 declare const checkedAgainstTools: unique symbol;
 
 /**
- * A policy whose every tool and argument the upstream server offers, in a tool list with no
- * look-alike names. Only
- * `checkPolicyAgainstTools` returns one, so code that needs a checked policy can say so in its
- * type, and a policy that skipped the check does not fit.
+ * A policy and the tool list it was checked against, held together: every tool and argument the
+ * policy names is in `tools`, no two tool names look alike, and no sink tool declares two
+ * arguments that are equal ignoring case. Only `checkPolicyAgainstTools` returns one, so code that
+ * needs a checked policy can say so in its type. A policy that skipped the check does not fit, and
+ * neither does a policy paired with a tool list it was not checked against.
  */
-export type CheckedPolicy = Policy & { readonly [checkedAgainstTools]: true };
+export interface CheckedPolicy {
+  readonly policy: Policy;
+  /** The upstream's tools, every page merged, in the order it listed them. */
+  readonly tools: readonly Tool[];
+  /**
+   * Each tool's top-level argument names: the keys of its input schema's `properties`, none when it
+   * has no `properties`. Arguments a tool takes without naming them there cannot be sinks.
+   */
+  readonly declaredArguments: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly [checkedAgainstTools]: true;
+}
 
 /**
  * The tool names the MCP specification (2025-11-25 and 2026-07-28, "Tool Names") recommends:
@@ -74,6 +85,25 @@ export class AmbiguousToolsError extends RefusedToolListError {
 }
 
 /**
+ * A tool with a sink declares two arguments whose names differ only in case, such as `to` and
+ * `To`. The policy names one of them; the other is declared, so it is not blocked as undeclared,
+ * yet it is not a sink either, and a model could send the address there instead.
+ */
+export class AmbiguousArgumentsError extends RefusedToolListError {
+  readonly tool: string;
+  readonly argumentNames: readonly (readonly string[])[];
+
+  constructor(tool: string, argumentNames: readonly (readonly string[])[]) {
+    super(
+      `The upstream server's tool ${JSON.stringify(tool)}, which has a sink, declares arguments whose names are equal ignoring case: ${argumentNames.map((group) => listUpstreamNames(group, " and ")).join("; ")}. A sink on one would not guard the other.`,
+    );
+    this.name = "AmbiguousArgumentsError";
+    this.tool = tool;
+    this.argumentNames = argumentNames;
+  }
+}
+
+/**
  * The upstream lists a tool whose name uses characters outside the set the MCP specification
  * recommends, or is empty or too long. Such a name can look like another one: `send_email` with a
  * zero-width space or a Cyrillic `е` is a different tool, with no sink.
@@ -98,7 +128,9 @@ export class UnsafeToolNamesError extends RefusedToolListError {
  * file's path) in every message and the names the upstream does offer. Before that, it refuses
  * the tool list itself with a `RefusedToolListError`: an `UnsafeToolNamesError` for a name outside
  * the recommended characters, or an `AmbiguousToolsError` for two names equal ignoring case. So a
- * checked policy also means no tool beside a policy's tools can pass for one of them.
+ * checked policy also means no tool beside a policy's tools can pass for one of them. Once the
+ * policy's names are known to exist, it refuses a sink tool that declares two arguments equal
+ * ignoring case, with an `AmbiguousArgumentsError`.
  */
 export function checkPolicyAgainstTools(
   policy: Policy,
@@ -115,7 +147,9 @@ export function checkPolicyAgainstTools(
   if (isNonEmpty(problems)) {
     throw new PolicyError(file, problems);
   }
-  return policy as CheckedPolicy;
+  rejectLookAlikeSinkArguments(policy.sinks, argumentsByTool);
+  // The brand has no value at run time; this function is the only place that asserts it.
+  return { policy, tools, declaredArguments: argumentsByTool } as CheckedPolicy;
 }
 
 /**
@@ -139,10 +173,25 @@ function rejectLookAlikeNames(tools: readonly Tool[]): void {
 }
 
 /**
- * Each tool's top-level argument names: the keys of its input schema's `properties`, none when it
- * has no `properties`. Arguments a tool takes without naming them there cannot be sinks. Names are
- * already known to be distinct.
+ * Refuses a tool with a sink whose declared arguments include two names equal ignoring case. Only
+ * sink tools are checked: on a tool with no sink, no argument is guarded, so a twin hides nothing.
  */
+function rejectLookAlikeSinkArguments(
+  sinks: readonly Sink[],
+  argumentsByTool: ReadonlyMap<string, ReadonlySet<string>>,
+): void {
+  for (const tool of new Set(sinks.map((sink) => sink.tool))) {
+    const names = [...(argumentsByTool.get(tool) ?? [])];
+    const twins = [...Map.groupBy(names, (name) => name.toLowerCase()).values()].filter(
+      (group) => group.length > 1,
+    );
+    if (twins.length > 0) {
+      throw new AmbiguousArgumentsError(tool, twins);
+    }
+  }
+}
+
+/** Each tool's declared argument names (see `CheckedPolicy`). Names are known to be distinct. */
 function argumentNamesByTool(tools: readonly Tool[]): ReadonlyMap<string, ReadonlySet<string>> {
   return new Map(
     tools.map((tool) => [tool.name, new Set(Object.keys(tool.inputSchema.properties ?? {}))]),

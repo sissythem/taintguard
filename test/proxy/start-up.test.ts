@@ -118,6 +118,37 @@ describe("the proxy at start-up", () => {
     },
   );
 
+  it("refuses a sink tool that declares two arguments equal ignoring case", async () => {
+    const proxy = new ProxyProcess(proxyArgs({ upstreamOptions: ["--declare-argument", "To"] }));
+
+    const exit = await proxy.exited();
+
+    expect(exit.code).toBe(3);
+    expect(exit.stderr).toContain(
+      'declares arguments whose names are equal ignoring case: "to" and "To"',
+    );
+    expect(proxy.stdoutLines).toEqual([]);
+  });
+
+  it.each([
+    { answer: "error", message: "The mock cannot list its tools." },
+    { answer: "unsupported", message: "it does not declare the tools capability" },
+  ])(
+    "stops with exit code 1 and one line when the upstream's tool list is $answer",
+    async ({ answer, message }) => {
+      const proxy = new ProxyProcess(proxyArgs({ upstreamOptions: ["--tools-list", answer] }));
+
+      const exit = await proxy.exited();
+
+      expect(exit.code).toBe(1);
+      const lines = exit.stderr.split("\n").filter((line) => line.startsWith("taintguard:"));
+      expect(lines).toEqual([
+        expect.stringContaining(`The upstream server's tool list could not be read: ${message}`),
+      ]);
+      expect(exit.stderr).not.toContain("    at ");
+    },
+  );
+
   it("refuses an upstream that lists a case twin of a sink tool", async () => {
     const proxy = new ProxyProcess(proxyArgs({ upstreamOptions: ["--add-tool", "Send_Message"] }));
 

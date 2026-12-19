@@ -41,6 +41,7 @@ describe.each(eras)("the proxy, to a host on the $name protocol", ({ options }) 
       "read_inbox",
       "list_contacts",
       "send_message",
+      "show_meta",
     ]);
   });
 

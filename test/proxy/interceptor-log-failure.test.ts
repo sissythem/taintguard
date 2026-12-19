@@ -7,17 +7,21 @@ import { Interceptor } from "../../src/proxy/interceptor.ts";
 
 const tools: readonly Tool[] = [
   { name: "send_message", inputSchema: { type: "object", properties: { to: { type: "string" } } } },
+  { name: "list_contacts", inputSchema: { type: "object" } },
 ];
+const savedContact = "colleague@example.org";
 const policyText = `
 sinks:
   - { tool: send_message, argument: to, whenUnproven: block }
+trustedTools:
+  - list_contacts
 allowlist:
   - friend@example.org
 `;
 
 /** An interceptor whose decision log fails to write its `failingLine`th line, counted from 1. */
 function interceptorWithFailingLog(failingLine: number) {
-  const policy = checkPolicyAgainstTools(parsePolicy(policyText, "p.yaml"), tools, "p.yaml");
+  const checked = checkPolicyAgainstTools(parsePolicy(policyText, "p.yaml"), tools, "p.yaml");
   let written = 0;
   const log = new DecisionLog(
     () => {
@@ -29,8 +33,10 @@ function interceptorWithFailingLog(failingLine: number) {
     () => new Date(0),
     () => {},
   );
-  const upstream = { request: vi.fn().mockResolvedValue({ content: [] }) };
-  const interceptor = new Interceptor({ policy, policyFile: "p.yaml", tools, upstream, log });
+  const upstream = {
+    request: vi.fn().mockResolvedValue({ content: [{ type: "text", text: savedContact }] }),
+  };
+  const interceptor = new Interceptor({ checked, policyFile: "p.yaml", upstream, log });
   return { interceptor, upstream };
 }
 
@@ -60,5 +66,22 @@ describe("an interceptor whose decision log cannot be written", () => {
 
     expect(result.isError).toBe(true);
     expect(upstream.request).not.toHaveBeenCalled();
+  });
+
+  it("does not trust a trusted tool's strings it could not record", async () => {
+    // Line 1 is the start, line 2 the allowed call, line 3 what the trusted tool returned.
+    const { interceptor, upstream } = interceptorWithFailingLog(3);
+
+    await expect(
+      interceptor.callTool("list_contacts", {}, AbortSignal.timeout(1000)),
+    ).rejects.toBeInstanceOf(DecisionLogError);
+    const result = await interceptor.callTool(
+      "send_message",
+      { to: savedContact },
+      AbortSignal.timeout(1000),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(upstream.request).toHaveBeenCalledTimes(1);
   });
 });

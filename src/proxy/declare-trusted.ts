@@ -12,7 +12,11 @@ export const declaredValueLengthLimit = 4096;
 
 const declaredValue = z
   .string()
-  .max(declaredValueLengthLimit, `must be at most ${declaredValueLengthLimit} characters`)
+  // `value.length`, not zod's `.max`, which counts an emoji as one character rather than two units.
+  .refine(
+    (value) => value.length <= declaredValueLengthLimit,
+    `must be at most ${declaredValueLengthLimit} UTF-16 code units long`,
+  )
   .refine(
     (value) => !isBlank(value),
     "must not be blank, because a blank value would pass every sink",

@@ -1,7 +1,7 @@
 // The interceptor decides each tool call against the policy before it reaches the upstream, and
 // records what each allowed call returns. It holds the session's state: one provenance store and
 // one call counter for the whole proxy process.
-import type { CallToolResult, Client, Tool } from "@modelcontextprotocol/client";
+import type { CallToolResult, Client } from "@modelcontextprotocol/client";
 import {
   type CallArguments,
   type CallDecision,
@@ -28,11 +28,9 @@ export type UpstreamRequester = Pick<Client, "request">;
 
 /** What the interceptor needs from the session: built once, at start-up. */
 export interface InterceptorSetup {
-  /** The policy, checked against `tools`. */
-  readonly policy: CheckedPolicy;
+  /** The policy with the upstream's tool list it was checked against at start-up. */
+  readonly checked: CheckedPolicy;
   readonly policyFile: string;
-  /** The upstream's tools, every page merged, as checked at start-up. */
-  readonly tools: readonly Tool[];
   readonly upstream: UpstreamRequester;
   readonly log: DecisionLog;
 }
@@ -46,18 +44,19 @@ export class Interceptor {
 
   /** Builds the session from the checked policy, trusts its allowlist, and logs the start. */
   constructor(setup: InterceptorSetup) {
-    this.catalogue = new ToolCatalogue(setup.policy, setup.tools);
+    const { checked } = setup;
+    this.catalogue = new ToolCatalogue(checked);
     this.#upstream = setup.upstream;
     this.#log = setup.log;
-    for (const value of setup.policy.allowlist) {
-      this.#store.recordTrusted(value, { kind: "allowlist" });
-    }
     this.#log.record({
       kind: "started",
       policy: setup.policyFile,
-      tools: setup.tools.length,
-      allowlist: setup.policy.allowlist.length,
+      tools: checked.tools.length,
+      allowlist: checked.policy.allowlist.length,
     });
+    for (const value of checked.policy.allowlist) {
+      this.#store.recordTrusted(value, { kind: "allowlist" });
+    }
   }
 
   /**
@@ -82,7 +81,7 @@ export class Interceptor {
       kind: "call",
       call,
       decision: "allow",
-      outcome: "forwarded",
+      outcome: "allowed",
       findings: decision.findings,
     });
     const result = await this.#forward(toolName, callArguments, signal);
@@ -167,7 +166,8 @@ export class Interceptor {
 
   /**
    * A trusted tool's strings become trusted values, except those the call itself sent: a trusted
-   * tool that repeats its input must not turn an unproven value into a trusted one.
+   * tool that repeats its input must not turn an unproven value into a trusted one. The log line
+   * is written first, so a value is never trusted without a record of why.
    */
   #recordTrustedOutput(call: ToolCall, callArguments: CallArguments, result: CallToolResult): void {
     const selection = selectTrustedStrings(trustedCandidatesOf(result), callArguments);
@@ -181,15 +181,15 @@ export class Interceptor {
       });
       return;
     }
-    for (const value of selection.trusted) {
-      this.#store.recordTrusted(value, { kind: "trusted-tool", call });
-    }
     this.#log.record({
       kind: "trusted-output",
       call,
       recorded: selection.trusted.length,
       echoes: selection.echoes,
     });
+    for (const value of selection.trusted) {
+      this.#store.recordTrusted(value, { kind: "trusted-tool", call });
+    }
   }
 }
 

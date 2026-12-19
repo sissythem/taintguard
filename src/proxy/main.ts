@@ -14,7 +14,7 @@ import { parseCommandLine, UsageError } from "./command-line.ts";
 import { DecisionLog, DecisionLogError, openLogDestination } from "./decision-log.ts";
 import { Interceptor } from "./interceptor.ts";
 import { createProxyServer } from "./proxy-server.ts";
-import { listEveryTool } from "./tool-list.ts";
+import { listEveryTool, ToolListUnavailableError } from "./tool-list.ts";
 import { connectUpstream, UpstreamStartError } from "./upstream.ts";
 
 /**
@@ -48,9 +48,8 @@ async function main(): Promise<void> {
     const tools = await listEveryTool(upstream);
     const checked = checkPolicyAgainstTools(policy, tools, options.policyFile);
     return new Interceptor({
-      policy: checked,
+      checked,
       policyFile: options.policyFile,
-      tools,
       upstream,
       log,
     });
@@ -130,7 +129,15 @@ function reportStartupFailure(error: unknown): void {
     process.exitCode = exitCodes.refused;
     return;
   }
-  if (error instanceof UpstreamStartError || error instanceof DecisionLogError) {
+  if (error instanceof DecisionLogError) {
+    // A failed write was already reported when it happened; a file that would not open was not.
+    if (!logHasFailed) {
+      writeError(withCause(error));
+    }
+    process.exitCode = exitCodes.failure;
+    return;
+  }
+  if (error instanceof UpstreamStartError || error instanceof ToolListUnavailableError) {
     writeError(withCause(error));
     process.exitCode = exitCodes.failure;
     return;

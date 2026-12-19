@@ -26,12 +26,12 @@ export class ToolCatalogue {
   readonly #entries: ReadonlyMap<string, CatalogueEntry>;
 
   /**
-   * `policy` must have been checked against these same `tools`, which is why it is a
-   * `CheckedPolicy`: the check also refused look-alike names, so exact lookups here are safe.
+   * Built only from a `CheckedPolicy`, which holds the policy with the very tool list it was
+   * checked against. The check also refused look-alike names, so exact lookups here are safe.
    */
-  constructor(policy: CheckedPolicy, tools: readonly Tool[]) {
-    this.tools = tools;
-    this.#entries = new Map(tools.map((tool) => [tool.name, entryFor(policy, tool)]));
+  constructor(checked: CheckedPolicy) {
+    this.tools = checked.tools;
+    this.#entries = new Map(checked.tools.map((tool) => [tool.name, entryFor(checked, tool.name)]));
   }
 
   /** The entry for a tool, or `undefined` when the tool was not in the list checked at start-up. */
@@ -40,23 +40,23 @@ export class ToolCatalogue {
   }
 }
 
-function entryFor(policy: CheckedPolicy, tool: Tool): CatalogueEntry {
+function entryFor(checked: CheckedPolicy, toolName: string): CatalogueEntry {
   return {
     guard: {
-      tool: tool.name,
-      sinks: policy.sinks.filter((sink) => sink.tool === tool.name),
-      declaredArguments: new Set(Object.keys(tool.inputSchema.properties ?? {})),
+      tool: toolName,
+      sinks: checked.policy.sinks.filter((sink) => sink.tool === toolName),
+      declaredArguments: checked.declaredArguments.get(toolName) ?? new Set(),
     },
-    output: outputHandling(policy, tool.name),
+    output: outputHandling(checked, toolName),
   };
 }
 
 /** The policy refuses a tool that is both a source and trusted, so the order here decides nothing. */
-function outputHandling(policy: CheckedPolicy, toolName: string): OutputHandling {
-  if (policy.trustedTools.includes(toolName)) {
+function outputHandling(checked: CheckedPolicy, toolName: string): OutputHandling {
+  if (checked.policy.trustedTools.includes(toolName)) {
     return "trusted";
   }
-  if (policy.sources.includes(toolName)) {
+  if (checked.policy.sources.includes(toolName)) {
     return "source";
   }
   return "unrecorded";
