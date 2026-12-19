@@ -7,9 +7,34 @@ import { fileURLToPath } from "node:url";
 
 export const proxyEntry = fileURLToPath(new URL("../../src/proxy/main.ts", import.meta.url));
 export const mockUpstream = fileURLToPath(new URL("../fixtures/mock-upstream.ts", import.meta.url));
+export const mockUpstreamPolicy = fileURLToPath(
+  new URL("../fixtures/mock-upstream-policy.yaml", import.meta.url),
+);
+
+/** How a test starts the proxy in front of the mock upstream. Each part has a default. */
+export interface ProxyStart {
+  /** The policy file; the mock upstream's own policy when left out. */
+  readonly policy?: string;
+  /** The decision log file; stderr when left out. */
+  readonly decisionLog?: string;
+  /** Options for the mock upstream itself, such as `--add-tool`. */
+  readonly upstreamOptions?: readonly string[];
+}
 
 /** The arguments that start the proxy in front of the mock upstream. */
-export const proxyArgsForMockUpstream = [proxyEntry, "--", process.execPath, mockUpstream];
+export function proxyArgs(start: ProxyStart = {}): string[] {
+  const logOption = start.decisionLog === undefined ? [] : ["--decision-log", start.decisionLog];
+  return [
+    proxyEntry,
+    "--policy",
+    start.policy ?? mockUpstreamPolicy,
+    ...logOption,
+    "--",
+    process.execPath,
+    mockUpstream,
+    ...(start.upstreamOptions ?? []),
+  ];
+}
 
 export interface ProxyExit {
   readonly code: number | null;
@@ -44,8 +69,16 @@ export class ProxyProcess {
 
   /** Sends a request and resolves once a response with the same id arrives. */
   async request(id: number, method: string, params: object = {}): Promise<void> {
+    return this.requestRaw(id, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  }
+
+  /**
+   * Sends a request already written as one line of JSON, for a message `JSON.stringify` cannot
+   * build, such as one nested too deeply for it. Resolves once a response with `id` arrives.
+   */
+  async requestRaw(id: number, line: string): Promise<void> {
     const answered = new Promise<void>((resolve) => this.pendingResponses.set(id, resolve));
-    this.send({ jsonrpc: "2.0", id, method, params });
+    this.child.stdin?.write(`${line}\n`);
     return answered;
   }
 

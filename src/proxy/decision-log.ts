@@ -1,0 +1,133 @@
+// The decision log: one JSON line per decision, to stderr or a file, never to stdout, which carries
+// the protocol. `design/decisions.md` ("the decision log") describes each line and why a failed
+// write stops the proxy.
+import { fstatSync, openSync, writeSync } from "node:fs";
+import type { CallDecisionKind, CallFinding } from "../core/call-decision.ts";
+import type { ToolCall } from "../core/label.ts";
+
+/** What one line of the log records. `kind` says which. */
+export type DecisionLogEntry =
+  | {
+      readonly kind: "started";
+      readonly policy: string;
+      readonly tools: number;
+      readonly allowlist: number;
+    }
+  | {
+      readonly kind: "call";
+      readonly call: ToolCall;
+      readonly decision: CallDecisionKind;
+      readonly outcome: "forwarded" | "blocked";
+      /** What the model was told, for a blocked call. */
+      readonly reason?: string;
+      readonly findings: readonly CallFinding[];
+    }
+  | { readonly kind: "declaration"; readonly values: readonly string[] }
+  | { readonly kind: "dropped-output"; readonly call: ToolCall; readonly characters: number }
+  | {
+      readonly kind: "trusted-output";
+      readonly call: ToolCall;
+      /** How many of the output's strings were recorded as trusted. */
+      readonly recorded: number;
+      /** Strings skipped because the call's own arguments held them. */
+      readonly echoes: readonly string[];
+      /** Why nothing was recorded, when the call's arguments could not be checked. */
+      readonly problem?: string;
+    };
+
+/** The log could not be opened or written. The proxy stops rather than act without a record. */
+export class DecisionLogError extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = "DecisionLogError";
+  }
+}
+
+/** Writes one line, or throws. */
+export type LineWriter = (line: string) => void;
+
+/**
+ * Writes each entry as one JSON line, with the time it was written. Each line is written before
+ * `record` returns, so a decision is logged before the call it allows is forwarded. A write that
+ * throws becomes a `DecisionLogError`, passed to `onFailure` and thrown, so the call is not acted
+ * on and the caller can stop.
+ */
+export class DecisionLog {
+  readonly #write: LineWriter;
+  readonly #now: () => Date;
+  readonly #onFailure: (error: DecisionLogError) => void;
+
+  constructor(write: LineWriter, now: () => Date, onFailure: (error: DecisionLogError) => void) {
+    this.#write = write;
+    this.#now = now;
+    this.#onFailure = onFailure;
+  }
+
+  record(entry: DecisionLogEntry): void {
+    const line = `${JSON.stringify({ time: this.#now().toISOString(), ...entry })}\n`;
+    try {
+      this.#write(line);
+    } catch (error) {
+      const failure = new DecisionLogError("Could not write the decision log.", error);
+      this.#onFailure(failure);
+      throw failure;
+    }
+  }
+}
+
+/**
+ * The writer for the log's destination: stderr when no file is named, or the named file opened for
+ * appending. A new file is created readable and writable by its owner only (mode 0600), because
+ * the log holds the values the person typed and text from tool outputs. It throws a
+ * `DecisionLogError` when the file cannot be opened, so the proxy stops before it starts the
+ * upstream. Writes to a file are synchronous and throw on failure. Node may write to stderr
+ * asynchronously when it is a pipe, so a failure there arrives later, as an `error` event that
+ * is passed to `onFailure`.
+ */
+export function openLogDestination(
+  file: string | undefined,
+  onFailure: (error: DecisionLogError) => void,
+): LineWriter {
+  if (file === undefined) {
+    process.stderr.on("error", (error) =>
+      onFailure(new DecisionLogError("Could not write the decision log.", error)),
+    );
+    return (line) => {
+      process.stderr.write(line);
+    };
+  }
+  const descriptor = openForAppending(file);
+  return (line) => writeAll(descriptor, line);
+}
+
+function openForAppending(file: string): number {
+  let descriptor: number;
+  try {
+    descriptor = openSync(file, "a", 0o600);
+  } catch (error) {
+    throw new DecisionLogError(`Could not open the decision log ${JSON.stringify(file)}.`, error);
+  }
+  if (isStdout(descriptor)) {
+    throw new DecisionLogError(
+      `The decision log ${JSON.stringify(file)} is the proxy's stdout, which carries only protocol messages.`,
+      undefined,
+    );
+  }
+  return descriptor;
+}
+
+/** Whether a descriptor is the same file as stdout, as `/dev/stdout` or `/dev/fd/1` would be. */
+function isStdout(descriptor: number): boolean {
+  const opened = fstatSync(descriptor);
+  const stdout = fstatSync(1);
+  return opened.dev === stdout.dev && opened.ino === stdout.ino;
+}
+
+/** `writeSync` may write part of its input, so it is called until every byte is written. */
+function writeAll(descriptor: number, line: string): void {
+  const bytes = Buffer.from(line, "utf8");
+  let written = 0;
+  while (written < bytes.length) {
+    written += writeSync(descriptor, bytes, written);
+  }
+}
