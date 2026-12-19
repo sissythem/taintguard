@@ -19,3 +19,7 @@ pnpm check
 
 `pnpm check` runs the format and lint check, the type check and the tests. CI runs the same
 command on every pull request. `AGENTS.md` lists the project's rules and docs.
+
+## Licence
+
+Copyright 2026 Sissy Themeli. Licensed under the Apache License, Version 2.0. See `LICENSE`.
