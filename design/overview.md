@@ -105,8 +105,9 @@ each `tools/call` the interceptor asks the core for a decision on every sink arg
    tool that was not in the checked list, or one that carries an argument a sink tool does not
    declare, is blocked the same way.
 
-Every decision is written to the decision log, one JSON line each, on stderr or in a file, before
-the call is forwarded.
+Every decision is written to the decision log, one JSON line each, on stderr or in a file. With a
+file, a call is logged before it is sent and a value before it is trusted; on stderr a failed
+write is only noticed afterwards (see Known gaps).
 
 The proxy also stores untrusted outputs. Matching a blocked value against them does not decide
 anything; it explains the block in the log ("this address appeared in the output of
@@ -168,14 +169,23 @@ These are documented in the README as well as here.
   expects undeclared arguments cannot be used with a sink.
 - **A trusted tool that transforms its input launders it.** If a trusted tool's output repeats
   what it was sent, an untrusted value goes in and comes back trusted. The proxy skips any output
-  string equal to one in the call's own arguments, but a tool that changes the value first (its
-  case, a prefix, a wrapper) still launders it. The policy refuses a trusted tool that has a sink,
-  but only the person can tell which other tools do this, so `trustedTools` must list only tools
-  whose output they control.
+  value found in the call's own arguments, JSON inside them included, but a tool that changes the
+  value first (its case, a prefix, an encoding) still launders it. The policy refuses a trusted
+  tool that has a sink, but only the person can tell which other tools do this, so `trustedTools`
+  must list only tools whose output they control.
+- **Stored data launders across calls.** If the agent can call an unguarded tool that writes to
+  what a trusted tool reads (`add_contact` beside a trusted `list_contacts`), an injected address
+  goes in through the first and comes back trusted from the second. No code can see that link, so
+  a tool belongs in `trustedTools` only when nothing the agent can call can write to what it
+  returns, and every tool that can write there must be a sink.
+- **The stderr log can be forged and is checked late.** The decision log defaults to stderr, which
+  the upstream server shares, so a server can print lines that look like decisions, and a failed
+  write there is noticed only after the call was sent. A `--decision-log` file has neither problem.
 - **The tool list is checked once.** The proxy refuses look-alike tool names (characters outside
-  those the specification allows, or two names equal ignoring case) and serves the list it
-  checked at start-up. A tool the upstream adds or changes later is not offered, and the proxy
-  does not relay `list_changed`, so a server whose tools change needs a restart.
+  those the specification recommends, or two names equal ignoring case), and a sink tool that
+  declares two arguments equal ignoring case, and serves the list it checked at start-up. A tool the
+  upstream adds or changes later is not offered, and the proxy does not relay `list_changed`, so a
+  server whose tools change needs a restart.
 
 ## Where it goes next
 

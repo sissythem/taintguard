@@ -82,8 +82,9 @@ Each piece is one pull request that leaves `main` working.
   `--decision-log <file>` on the command line. Read the policy with `readPolicyFile`, fetch every
   page of the upstream's `tools/list` (with a limit on pages), and check the policy with
   `checkPolicyAgainstTools`, which also refuses look-alike tool names. Exit on a refused policy or
-  tool list. Take the policy as the `CheckedPolicy` that check returns, so an unchecked policy
-  cannot reach the interceptor. Serve `tools/list` from the list checked at start-up, and block a
+  tool list. Take the `CheckedPolicy` that check returns, which holds the policy with the tool
+  list it was checked against, so an unchecked policy, or one paired with other tools, cannot
+  reach the interceptor. Serve `tools/list` from the list checked at start-up, and block a
   call to any tool not in it. Record each allowlist value with `recordTrusted`. Decide each sink
   argument; turn a throw from `decideArgument` into a block; the strictest argument decision
   (`block`, then `ask`, then `allow`) decides the call. Block a call to a sink tool that carries an
@@ -107,8 +108,9 @@ Each piece is one pull request that leaves `main` working.
   pending approvals are kept in the proxy, bound to the exact tool and arguments, and used once;
   an answer to nothing pending is ignored. Block with `isError: true` when the client does not
   declare elicitation. The prompt shows the tool, the argument, each unproven value and where it
-  came from. Claude Code answers an `input_required` result on both eras, and cancels every elicitation
-  under `claude -p` (see the decisions log); check accept and decline in an interactive session.
+  came from. Claude Code answers an `input_required` result on both eras, and cancels every
+  elicitation under `claude -p` (see the decisions log); check accept and decline in an
+  interactive session.
 - **Done when:** proxy-level tests show ask (accepted and declined) on both protocol eras, block
   without elicitation support, an approval that cannot be replayed or moved to another call, and a
   log line for each.
@@ -153,6 +155,6 @@ email server.
 | 2. Pass-through proxy            | done        | #7  |
 | 3. Core                          | done        | #8  |
 | 4. Policy configuration          | done        | #9  |
-| 5a. Interceptor and decision log | in review   |     |
+| 5a. Interceptor and decision log | in review   | #10 |
 | 5b. Approvals                    | not started |     |
 | 6. Scenario, README and demo     | not started |     |

@@ -36,8 +36,9 @@ Node runs the TypeScript source directly, so there is no build step.
 
 - `--policy <file>` is required: the proxy does not run without a policy. The file is described
   in "The policy file" below.
-- `--decision-log <file>` appends the decision log to a file, created readable by its owner only.
-  Without it the log goes to stderr.
+- `--decision-log <file>` appends the decision log to a file. A new file is created readable by
+  its owner only; an existing one keeps its mode. Without the option the log goes to stderr. Use
+  a file wherever you rely on the log: see "The decision log" below.
 - stdout carries only MCP messages. The proxy's messages, the decision log and the server's stderr
   go to stderr.
 - At start-up the proxy reads the server's whole tool list and checks the policy against it. It
@@ -47,11 +48,11 @@ Node runs the TypeScript source directly, so there is no build step.
 - A server that starts but never answers the MCP handshake holds the proxy for 60 seconds before
   it gives up and exits with code 1.
 
-| Exit code | Meaning                                                                                                                                                                             |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1         | The server cannot start or stops, or the decision log cannot be opened or written.                                                                                                  |
-| 2         | The command line is wrong: `--policy` or the server command is missing, or an option is unknown, repeated or has no value.                                                          |
-| 3         | The policy file is refused, or the server's tool list is: a tool name with characters outside `A-Z a-z 0-9 _ - .`, two names equal ignoring case, or a list that pages without end. |
+| Exit code | Meaning                                                                                                                                                                                                                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1         | The server cannot start or stops, it offers no tools or its tool list fails, or the decision log cannot be opened or written.                                                                                                                                                                             |
+| 2         | The command line is wrong: `--policy` or the server command is missing, or an option is unknown, repeated or has no value.                                                                                                                                                                                |
+| 3         | The policy file is refused, or the server's tool list is: a tool name that is empty, longer than 128 characters or uses characters outside `A-Z a-z 0-9 _ - .`; two tool names equal ignoring case; a tool with a sink that declares two arguments equal ignoring case; or a list that pages without end. |
 
 ### Blocked calls
 
@@ -79,7 +80,8 @@ output, so the host has to declare it. It sends the vendor request `taintguard/d
 }
 ```
 
-`values` holds 1 to 100 strings, each 1 to 4,096 characters and not blank. The answer is an empty
+`values` holds 1 to 100 strings, each 1 to 4,096 UTF-16 code units long (an emoji counts as two)
+and not blank. The answer is an empty
 result, and each value is then trusted at every sink. Bad params get error `-32602` and nothing is
 trusted. A host that does not declare values stays safe, but more calls are blocked.
 
@@ -88,17 +90,28 @@ trusted. A host that does not declare values stays safe, but more calls are bloc
 One JSON line per decision, each with `time` and `kind`:
 
 - `started`: the policy file and how many tools and allowlist values it covers;
-- `call`: the call number and tool, `allow`, `ask` or `block`, whether it was forwarded or
-  blocked, the reason the agent was told, and each value checked with its label;
+- `call`: the call number and tool, `allow`, `ask` or `block`, the `outcome` (`allowed`, written
+  just before the call is sent, or `blocked`), the reason the agent was told, and each value
+  checked with its label. The arguments are those the SDK parsed: a top-level `__proto__` key is
+  dropped before the proxy sees it;
 - `declaration`: the values the host declared;
 - `trusted-output`: how many strings a trusted tool's output added, and which it skipped because
-  the call itself sent them;
-- `dropped-output`: an old source output dropped once the proxy holds 1,000,000 characters of
-  them.
+  the call itself sent them. `problem` says why nothing was added, when the call's arguments were
+  too deep to check;
+- `dropped-output`: a source output dropped once the proxy holds 1,000,000 characters of them,
+  oldest first. A single output larger than that is dropped at once.
 
-A call is logged before it is forwarded. If a line cannot be written, the call is not forwarded
-and the proxy exits with code 1. The log holds what the person typed and text from tool outputs,
-so keep it private.
+With `--decision-log`, a call is logged before it is sent, and values are logged before they are
+trusted. If a line cannot be written, the call is not sent or the values not trusted, and the
+proxy exits with code 1.
+
+On stderr, the default, neither holds. Node may write to stderr after the fact when it is a pipe,
+so a failed write is noticed only once the call may already have been sent; the proxy then exits
+with code 1. The lines also share stderr with the server's own stderr, so a server that prints
+what it is sent can write lines that look like decisions, and a long line can be split by the
+server's output. Use `--decision-log` wherever the log is relied on.
+
+The log holds what the person typed and text from tool outputs, so keep it private.
 
 ## The policy file
 
@@ -116,7 +129,8 @@ sinks:
     argument: to
     whenUnproven: ask # or block
 
-# Tools whose output is trusted.
+# Tools whose output is trusted. list_contacts is trusted only if no tool the agent can call
+# adds or edits contacts; a tool that can should be a sink itself.
 trustedTools:
   - list_contacts
 
@@ -137,13 +151,22 @@ allowlist, or a trusted tool returned it. Anything else is asked about or blocke
 says. Until approvals are built, `ask` blocks too, and the reason says the call needs a person's
 approval.
 
-A trusted tool's output is split into values: each text block whole, the strings inside text that
-is JSON, and the string values of its structured output. An error result adds nothing.
+A number or boolean at a sink is checked on its text: `12345` is allowed only when `"12345"` is
+trusted. Only `null` is not checked.
 
-List a tool in `trustedTools` only when you control what it returns and it does not repeat what
-it was sent. The proxy does not trust an output string that the call's own arguments hold, but a
-trusted tool that changes its input before returning it (its case, a prefix) still turns an
-untrusted value into a trusted one.
+A trusted tool's output is split into values: each text block whole, the values inside text that
+is JSON, and the values of its structured output, with numbers and booleans as their text. An
+error result adds nothing.
+
+List a tool in `trustedTools` only when you control what it returns, and when no tool the agent
+can call can write to what it returns. If the agent can call an unguarded `add_contact`, an
+injected email can add the attacker's address, and `list_contacts` then returns it as trusted.
+Make every tool that can write there a sink.
+
+The proxy does not trust an output value that appears in the call's own arguments, including
+inside JSON text or a longer string. That only catches a tool that repeats its input as it is: a
+trusted tool that changes it first (its case, a prefix, an encoding) still turns an untrusted
+value into a trusted one.
 
 The file is refused, with each problem listed as `<file>: <where>: <what to fix>`, when:
 
