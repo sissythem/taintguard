@@ -21,7 +21,7 @@ export class ProxyProcess {
   readonly stdoutLines: string[] = [];
   private readonly child: ChildProcess;
   private readonly exit: Promise<ProxyExit>;
-  private readonly pendingResponses = new Map<number, (response: unknown) => void>();
+  private readonly pendingResponses = new Map<number, () => void>();
   private stderr = "";
 
   constructor(args: readonly string[]) {
@@ -42,9 +42,9 @@ export class ProxyProcess {
     this.child.stdin?.write(`${JSON.stringify(message)}\n`);
   }
 
-  /** Sends a request and resolves with the response that answers it. */
-  async request(id: number, method: string, params: object = {}): Promise<unknown> {
-    const answered = new Promise<unknown>((resolve) => this.pendingResponses.set(id, resolve));
+  /** Sends a request and resolves once a response with the same id arrives. */
+  async request(id: number, method: string, params: object = {}): Promise<void> {
+    const answered = new Promise<void>((resolve) => this.pendingResponses.set(id, resolve));
     this.send({ jsonrpc: "2.0", id, method, params });
     return answered;
   }
@@ -73,7 +73,7 @@ export class ProxyProcess {
     const message = parseJson(line);
     const id = responseId(message);
     if (typeof id === "number") {
-      this.pendingResponses.get(id)?.(message);
+      this.pendingResponses.get(id)?.();
       this.pendingResponses.delete(id);
     }
   }

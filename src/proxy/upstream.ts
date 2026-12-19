@@ -5,12 +5,9 @@ import { proxyIdentity } from "./identity.ts";
 
 /** The upstream server could not be started or did not complete the handshake. */
 export class UpstreamStartError extends Error {
-  readonly command: string;
-
   constructor(command: string, cause: unknown) {
     super(`Could not start the upstream server \`${command}\`.`, { cause });
     this.name = "UpstreamStartError";
-    this.command = command;
   }
 }
 
@@ -29,7 +26,8 @@ export async function connectUpstream(upstream: UpstreamCommand): Promise<Client
     // The host chose this environment for the server it configured, so the upstream gets all of
     // it, as it would without the proxy. The SDK's default passes on only a few variables.
     env: inheritedEnvironment(),
-    // The upstream's log lines go to the proxy's stderr, never into the protocol on stdout.
+    // The upstream's log lines go to the proxy's stderr, never into the protocol on stdout. This is
+    // also the SDK's default; it is spelt out because stdout must stay clean.
     stderr: "inherit",
   });
   try {

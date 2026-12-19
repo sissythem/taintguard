@@ -4,7 +4,7 @@ export interface UpstreamCommand {
   readonly args: readonly string[];
 }
 
-export const usage = "Usage: node src/proxy/main.ts -- <upstream command> [arguments...]";
+const usage = "Usage: node src/proxy/main.ts -- <upstream command> [arguments...]";
 
 /** The command line does not name an upstream server. */
 export class UsageError extends Error {
