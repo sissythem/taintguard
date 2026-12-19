@@ -74,10 +74,12 @@ Each piece is one pull request that leaves `main` working.
 ### 5. Interceptor, approvals and decision log
 
 - **Changes:** wire core and policy into the proxy. Record source outputs, decide on each sink
-  argument, ask through elicitation or block with `isError: true`. Implement
-  `taintguard/declare_trusted`. Decision log to stderr or a file path.
-- **Done when:** proxy-level tests show allow, ask (accepted and declined), block without
-  elicitation support, and a log line for each.
+  argument, then ask or block with `isError: true`. To ask, the `tools/call` handler returns an
+  `input_required` result holding an elicitation request; the SDK sends it as
+  `elicitation/create` to clients on the 2025 protocol. Implement `taintguard/declare_trusted`.
+  Decision log to stderr or a file path.
+- **Done when:** proxy-level tests show allow, ask (accepted and declined) on both protocol eras,
+  block without elicitation support, and a log line for each.
 
 ### 6. Scenario, README and demo
 
