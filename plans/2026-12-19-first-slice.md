@@ -27,9 +27,10 @@ publishing to npm.
 
 ## What exists today
 
-Pieces 1 to 4: the tooling, a pass-through proxy in `src/proxy/` tested on both protocol eras,
-the core in `src/core/`, and the policy file's parser and tool check in `src/policy/`, each with
-unit tests. The interceptor that wires the core and the policy into the proxy is not built.
+Pieces 1 to 5a: the tooling, the core in `src/core/`, the policy file's parser and tool check in
+`src/policy/`, and the proxy in `src/proxy/`, which checks the policy against the upstream's tool
+list at start-up, decides each call, takes `taintguard/declare_trusted` and writes the decision
+log. Its tests run on both protocol eras. Approvals are not built: an `ask` is blocked.
 
 ## Decisions taken
 
@@ -106,7 +107,8 @@ Each piece is one pull request that leaves `main` working.
   pending approvals are kept in the proxy, bound to the exact tool and arguments, and used once;
   an answer to nothing pending is ignored. Block with `isError: true` when the client does not
   declare elicitation. The prompt shows the tool, the argument, each unproven value and where it
-  came from. Check whether Claude Code answers an `input_required` result.
+  came from. Claude Code answers an `input_required` result on both eras, and cancels every elicitation
+  under `claude -p` (see the decisions log); check accept and decline in an interactive session.
 - **Done when:** proxy-level tests show ask (accepted and declined) on both protocol eras, block
   without elicitation support, an approval that cannot be replayed or moved to another call, and a
   log line for each.
@@ -128,15 +130,15 @@ Each piece is one pull request that leaves `main` working.
   `src/`.
 - The SDK's in-memory pairing only covers 2025-era connections; test over stdio as well.
 - An argument a sink tool takes without declaring it (`To` beside `to`, or one its schema's
-  `additionalProperties` allows) matches no sink. The interceptor must treat any undeclared
-  argument to a sink tool as unproven, or block it.
+  `additionalProperties` allows) matches no sink. 5a blocks the call.
 - A trusted tool that repeats its input in its output turns an untrusted value into a trusted
-  one. The policy refuses a trusted tool with a sink; the README warns about the rest.
+  one. The policy refuses a trusted tool with a sink, and 5a skips output strings the call's own
+  arguments hold; a tool that transforms its input is still a gap, and the README warns about it.
 - A hostile upstream can list lookalikes of a sink tool (`send_email` with a zero-width space, a
-  Cyrillic `е`, `Send_Email`). Names match exactly, so a twin has no sink: decide what the
-  interceptor does with a call to a tool the policy does not name.
-- `tools/list` is paged: fetch every page and merge them before checking the policy, or a sink on
-  a later page reads as unknown.
+  Cyrillic `е`, `Send_Email`). 5a refuses such a tool list at start-up, and blocks calls to any
+  tool not in the list it checked.
+- `tools/list` is paged: 5a fetches every page, up to 100, and merges them before checking the
+  policy, so a sink on a later page is found.
 
 ## How we know it works
 
@@ -151,6 +153,6 @@ email server.
 | 2. Pass-through proxy            | done        | #7  |
 | 3. Core                          | done        | #8  |
 | 4. Policy configuration          | done        | #9  |
-| 5a. Interceptor and decision log | in progress |     |
+| 5a. Interceptor and decision log | in review   |     |
 | 5b. Approvals                    | not started |     |
 | 6. Scenario, README and demo     | not started |     |

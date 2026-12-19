@@ -89,17 +89,24 @@ flowchart LR
   U --> T2[Upstream MCP server: other tools]
 ```
 
-The agent connects to the proxy's server side, which lists the upstream tools unchanged. On each
-`tools/call` the interceptor asks the core for a decision on every sink argument:
+The agent connects to the proxy's server side. At start-up the proxy reads the upstream's whole
+tool list, checks the policy against it, and from then on serves that checked list unchanged. On
+each `tools/call` the interceptor asks the core for a decision on every sink argument:
 
 1. **Allow** when the value is proven trusted: declared by the host from the person's own request
    (vendor method `taintguard/declare_trusted`), on the policy's allowlist, or returned by a tool
    the policy marks as trusted.
 2. **Ask** when it is not proven trusted and the policy allows approval. The proxy puts the call
    in front of the person through MCP elicitation. Accept forwards the call; decline or cancel
-   blocks it.
+   blocks it. Until approvals are built (piece 5b of the plan), an `ask` is blocked with a reason
+   saying it needs a person's approval.
 3. **Block** otherwise, or when the client does not support elicitation. The agent gets a tool
-   result with `isError: true` and a reason, and the upstream tool is never called.
+   result with `isError: true` and a reason, and the upstream tool is never called. A call to a
+   tool that was not in the checked list, or one that carries an argument a sink tool does not
+   declare, is blocked the same way.
+
+Every decision is written to the decision log, one JSON line each, on stderr or in a file, before
+the call is forwarded.
 
 The proxy also stores untrusted outputs. Matching a blocked value against them does not decide
 anything; it explains the block in the log ("this address appeared in the output of
@@ -157,15 +164,18 @@ These are documented in the README as well as here.
   asks more often.
 - **The policy names arguments a tool declares.** An argument a tool takes without declaring it
   in its input schema (`To` beside `to`, or any name its schema's `additionalProperties` allows)
-  matches no sink. The interceptor must treat such an argument to a sink tool as unproven, or
-  block it.
-- **A trusted tool that echoes its input launders it.** If a trusted tool's output repeats what it
-  was sent, an untrusted value goes in and comes back trusted. The policy refuses a trusted tool
-  that has a sink, but only the person can tell which other tools echo, so `trustedTools` must
-  list only tools whose output they control.
-- **A hostile upstream can offer lookalike tools.** Names are matched exactly, so `send_email`
-  with a zero-width space, a Cyrillic `е` or different case is another tool, with no sink. The
-  policy check proves that the names it lists exist, not that no twin exists beside them.
+  matches no sink. The proxy blocks any call to a sink tool that carries one, so a tool that
+  expects undeclared arguments cannot be used with a sink.
+- **A trusted tool that transforms its input launders it.** If a trusted tool's output repeats
+  what it was sent, an untrusted value goes in and comes back trusted. The proxy skips any output
+  string equal to one in the call's own arguments, but a tool that changes the value first (its
+  case, a prefix, a wrapper) still launders it. The policy refuses a trusted tool that has a sink,
+  but only the person can tell which other tools do this, so `trustedTools` must list only tools
+  whose output they control.
+- **The tool list is checked once.** The proxy refuses look-alike tool names (characters outside
+  those the specification allows, or two names equal ignoring case) and serves the list it
+  checked at start-up. A tool the upstream adds or changes later is not offered, and the proxy
+  does not relay `list_changed`, so a server whose tools change needs a restart.
 
 ## Where it goes next
 
@@ -180,6 +190,7 @@ These are documented in the README as well as here.
 
 ## Where we are
 
-The proxy passes one upstream server's tools through unchanged, over stdio, to hosts on either
-protocol era. The core and the policy are built and unit-tested on their own; the interceptor that
-connects them to the proxy comes next, in `plans/2026-12-19-first-slice.md`.
+The proxy checks one upstream server's tools against a policy at start-up and decides every tool
+call, over stdio, for hosts on either protocol era. It allows proven-trusted values, blocks the
+rest with a reason, and logs each decision. A call that the policy says to ask about is blocked
+for now; approvals come next, in `plans/2026-12-19-first-slice.md`.
