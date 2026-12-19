@@ -1,0 +1,112 @@
+# Plan: the first slice of taintguard
+
+## Problem
+
+An agent that reads untrusted text can be steered into a tool call that sends data out. The
+design in `docs/overview.md` stops that by allowing only values proven trusted to reach sensitive
+tool arguments. Nothing is built yet. This slice builds the shared core and proxy mode; runtime
+mode gets its own plan once the core exists.
+
+## Goals
+
+- A stdio MCP proxy that passes tools through unchanged.
+- The core: labels, policy, provenance store and decisions (`allow`, `ask`, `block`).
+- A policy file with one source (`read_email`) and one sink (`send_email.to`).
+- Sink arguments allowed only when proven trusted; otherwise an approval through MCP elicitation,
+  or a block with `isError: true` when the client cannot elicit.
+- A JSON-lines decision log that explains each block.
+- Scenario tests: a planted email is blocked, the same address rewritten by the model is still
+  blocked, and the address typed by the person is allowed.
+- A repo that shows good practice from the first commit: one check command, CI, typed config,
+  behaviour tests, and docs an agent can follow.
+
+## Not doing
+
+Runtime mode, a policy language, OpenTelemetry, HTTP transports, LLM checks, the dashboard,
+publishing to npm.
+
+## What exists today
+
+`README.md`, `docs/overview.md`, `docs/decisions.md` and this plan. No code.
+
+## Decisions taken
+
+See `docs/decisions.md`: TypeScript on the v2 MCP SDK, fail closed, two modes on one core, stdio
+first, approvals through elicitation, blocked calls as tool errors. Tooling: pnpm, TypeScript with
+`strict` and `noUncheckedIndexedAccess`, Biome, Vitest, zod at every boundary, and the Node LTS
+version pinned in `engines`.
+
+## Pieces
+
+Each piece is one pull request that leaves `main` working.
+
+### 1. Tooling
+
+- **Changes:** `package.json`, `tsconfig.json`, Biome and Vitest config, `pnpm check` (format,
+  lint, `tsc --noEmit`, tests), a GitHub Actions workflow running it. `AGENTS.md` (what the
+  project is, the check command, each doc and when to read it) and a `CLAUDE.md` that only points
+  to it.
+- **Done when:** `pnpm check` passes locally and in CI on a trivial test.
+
+### 2. Pass-through proxy (riskiest, so early)
+
+- **Changes:** `src/proxy/` with a server side that lists and calls upstream tools through a
+  client side. A mock upstream server in `test/fixtures/`.
+- **Done when:** a test starts the proxy over stdio with the mock upstream, lists its tools and
+  calls one, and gets the same results as calling the mock directly. Record which protocol era
+  hosts negotiate, and whether they support elicitation, in `docs/decisions.md`.
+
+### 3. Core
+
+- **Changes:** `src/core/` with no MCP or I/O imports: labels, label combining (least trusted
+  wins), provenance store, decisions, and the matcher that explains blocks.
+- **Done when:** unit tests cover trusted, untrusted and mixed values, case and Unicode variants,
+  and every decision type.
+
+### 4. Policy configuration
+
+- **Changes:** a YAML file parsed with a zod schema into typed policy: sources, sinks, whether a
+  sink accepts approval, trusted tools and the allowlist. Unknown tool or argument names fail at
+  start-up.
+- **Done when:** tests cover a valid file, a missing field and an unknown tool.
+
+### 5. Interceptor, approvals and decision log
+
+- **Changes:** wire core and policy into the proxy. Record source outputs, decide on each sink
+  argument, ask through elicitation or block with `isError: true`. Implement
+  `taintguard/declare_trusted`. Decision log to stderr or a file path.
+- **Done when:** proxy-level tests show allow, ask (accepted and declined), block without
+  elicitation support, and a log line for each.
+
+### 6. Scenario, README and demo
+
+- **Changes:** a mock email server with a planted email, the scenario tests, a README with a
+  quickstart from a clean clone, the Claude Code configuration to run it, and a "Known gaps"
+  section matching `docs/overview.md`.
+- **Done when:** the quickstart works from a fresh clone, and the scenario tests pass in CI.
+
+## Edge cases and risks
+
+- A sink argument that is an object or array: decide on each string leaf; one untrusted leaf
+  decides the whole call.
+- Approval prompts must show the tool, argument, value and its source, or people approve blindly.
+- Large tool outputs: cap the provenance store per session and log when the cap drops entries.
+- stdout carries the protocol: any stray `console.log` breaks it. Lint rule against `console` in
+  `src/`.
+- The SDK's in-memory pairing only covers 2025-era connections; test over stdio as well.
+
+## How we know it works
+
+`pnpm check` in CI, the scenario tests, and running the proxy under Claude Code against the mock
+email server.
+
+## Current state
+
+| Piece | State | PR |
+|---|---|---|
+| 1. Tooling | not started | |
+| 2. Pass-through proxy | not started | |
+| 3. Core | not started | |
+| 4. Policy configuration | not started | |
+| 5. Interceptor, approvals and decision log | not started | |
+| 6. Scenario, README and demo | not started | |
