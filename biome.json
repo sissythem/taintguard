@@ -27,6 +27,9 @@
       },
       "nursery": {
         "noFloatingPromises": "error"
+      },
+      "correctness": {
+        "useImportExtensions": "error"
       }
     }
   },
@@ -52,9 +55,34 @@
                 "patterns": [
                   {
                     "group": ["@modelcontextprotocol/*", "@anthropic-ai/*", "node:*"],
-                    "message": "src/core/ must stay free of MCP, model and Node I/O code so runtime mode can reuse it."
+                    "message": "src/core/ must stay free of MCP, model and Node code so runtime mode can reuse it."
                   }
                 ]
+              }
+            },
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "process": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "Buffer": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "global": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "globalThis": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "require": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "module": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "exports": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "__dirname": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "__filename": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "fetch": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "setTimeout": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "clearTimeout": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "setInterval": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "clearInterval": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "setImmediate": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "clearImmediate": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "performance": "src/core/ does no I/O, timing or process access; pass what it needs in as data.",
+                  "crypto": "src/core/ does no I/O, timing or process access; pass what it needs in as data."
+                }
               }
             }
           }

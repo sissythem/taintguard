@@ -61,7 +61,8 @@ Each piece is one pull request that leaves `main` working.
 ### 3. Core
 
 - **Changes:** `src/core/` with no MCP or I/O imports: labels, label combining (least trusted
-  wins), provenance store, decisions, and the matcher that explains blocks.
+  wins), provenance store, decisions, and the matcher that explains blocks. Give `src/core/` its
+  own `tsconfig.json` with `types: []`, so `tsc` rejects Node globals there, as Biome already does.
 - **Done when:** unit tests cover trusted, untrusted and mixed values, case and Unicode variants,
   and every decision type.
 

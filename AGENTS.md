@@ -40,13 +40,14 @@ Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
 - **No `any`.** Tool arguments arrive as untyped JSON, and an `any` would carry them past the
   checks that decide whether they may reach a sink. Use `unknown` and narrow it. (Biome
   `noExplicitAny`)
-- **A suppressed type error says why** with `@ts-expect-error <reason>`, so the suppression fails
-  once the error is gone. (Biome `noTsIgnore`)
+- **A suppressed type error uses `@ts-expect-error`**, so the suppression fails once the error is
+  gone (Biome `noTsIgnore`), **and says why** on the same line (review).
 - **No `console` in `src/`.** The proxy speaks the stdio protocol on stdout, so one stray
   `console.log` corrupts the session. (Biome `noConsole`)
 - **`src/core/` imports no MCP SDK, model SDK or Node module** (`@modelcontextprotocol/*`,
-  `@anthropic-ai/*`, `node:*`). Proxy mode and the later runtime mode share the core, so it
-  stays plain TypeScript over data. (Biome `noRestrictedImports` and `useNodejsImportProtocol`)
+  `@anthropic-ai/*`, `node:*`) **and uses no Node global** such as `process`, `Buffer`, `fetch` or
+  the timers. Proxy mode and the later runtime mode share the core, so it stays plain TypeScript
+  over data. (Biome `noRestrictedImports`, `useNodejsImportProtocol` and `noRestrictedGlobals`)
 - **No dropped promises.** A promise nobody awaits would swallow a failed upstream tool call, and
   the agent would get no answer and no error. (Biome `noFloatingPromises`)
 - **Named exports only**, so a search for a name finds every use. Config files that a tool needs
@@ -57,8 +58,8 @@ Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
   from an email", so a failure reads as the threat that got through. (review)
 - **Only TypeScript that Node can run as it is.** The proxy runs from source with Node's type
   stripping and has no build step, so no enums, namespaces or parameter properties, and relative
-  imports name the `.ts` file. (`tsc` with `erasableSyntaxOnly`, and the tests, which run the
-  proxy under Node)
+  imports name the `.ts` file. (`tsc` with `erasableSyntaxOnly`, and Biome
+  `useImportExtensions`)
 - **Only the Node APIs of the Node version in `engines`.** `@types/node` has the same major
   version, and `tsconfig.json` names it in `types`. (`tsc`)
 - **Conventional Commits** for commit messages and pull request titles. (review)
