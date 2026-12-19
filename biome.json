@@ -41,10 +41,7 @@
       "linter": {
         "rules": {
           "suspicious": {
-            "noConsole": {
-              "level": "error",
-              "options": { "allow": [] }
-            }
+            "noConsole": "error"
           }
         }
       }
