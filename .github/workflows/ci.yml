@@ -29,12 +29,32 @@ jobs:
           rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
           -color
 
+  check:
+    name: Format, lint, type check and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the pnpm version named in package.json `packageManager`.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Reads the Node version from package.json `engines.node`.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
   # The one check that Dependabot auto-merge waits for. Every job above must be listed in `needs`,
   # so a new job cannot be skipped by accident.
   ci-success:
     name: CI success
     if: always()
-    needs: [workflows]
+    needs: [workflows, check]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
