@@ -103,11 +103,11 @@ email server.
 
 ## Current state
 
-| Piece | State | PR |
-|---|---|---|
-| 1. Tooling | in review | #4 |
-| 2. Pass-through proxy | not started | |
-| 3. Core | not started | |
-| 4. Policy configuration | not started | |
-| 5. Interceptor, approvals and decision log | not started | |
-| 6. Scenario, README and demo | not started | |
+| Piece                                      | State       | PR  |
+| ------------------------------------------ | ----------- | --- |
+| 1. Tooling                                 | in review   | #4  |
+| 2. Pass-through proxy                      | not started |     |
+| 3. Core                                    | not started |     |
+| 4. Policy configuration                    | not started |     |
+| 5. Interceptor, approvals and decision log | not started |     |
+| 6. Scenario, README and demo               | not started |     |
