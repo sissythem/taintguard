@@ -1,9 +1,7 @@
 # taintguard
 
-taintguard stops untrusted data from steering an AI agent's tool calls. It sits between an agent
-and its MCP (Model Context Protocol) tools as a proxy, labels every value with where it came from,
-and lets a value reach a sensitive tool argument only when it is proven trusted or a person
-approves it. It is written in TypeScript. Only the tooling exists so far.
+taintguard is an MCP (Model Context Protocol) proxy that stops untrusted data from reaching
+sensitive tool arguments. Setup and status are in `README.md`.
 
 ## The check
 
@@ -11,40 +9,45 @@ approves it. It is written in TypeScript. Only the tooling exists so far.
 pnpm check
 ```
 
-It runs the Biome format and lint check, `tsc --noEmit` and the Vitest tests, in that order. CI
-runs the same command on every pull request and every push to `main`. Run it before every commit.
-`pnpm fix` applies Biome's formatting and safe lint fixes.
-
-Setup from a clean clone needs Node 26 and the pnpm version in `package.json`, then
-`pnpm install`.
+Run it before every commit. CI runs it too, and the `CI success` job fails if it fails.
 
 ## Docs, and when to read them
 
-- `design/overview.md`: what taintguard is, the threat model, the core and the two modes. Read it
-  first, before changing anything.
+- `design/overview.md`: the design, the threat model and the known gaps. Read it first.
 - `design/decisions.md`: decisions already taken and why. Read it before proposing a different
   approach, and add a dated entry at the bottom when you take a new decision.
 - `plans/2026-12-19-first-slice.md`: the pieces of the current build, in order, with what "done"
   means for each. Read it before starting a piece.
-- `README.md`: the project's front page, for people who use it.
 
 ## Project rules
 
-Most of these are enforced by `pnpm check`; the rest are checked in review.
+Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
 
-- **Strict TypeScript.** `strict` and `noUncheckedIndexedAccess` are on. No `any` (use `unknown`
-  and narrow), no `@ts-ignore` (use `@ts-expect-error` with a reason), no non-null `!`.
-- **Named exports only.** Config files that a tool requires to have a default export are the
-  exception.
-- **No `console` in `src/`.** The proxy speaks the MCP stdio protocol on stdout, so one stray
-  `console.log` breaks every session. Output for people goes to stderr.
-- **`src/core/` has no MCP, model or Node I/O imports** (`@modelcontextprotocol/*`,
-  `@anthropic-ai/*`, `node:*`). Proxy mode and runtime mode both build on it, so it stays plain
-  TypeScript over data.
-- **Every promise is awaited or returned.** A floating promise loses its error.
-- **Data from outside is parsed at the boundary** with a schema before the rest of the code uses
-  it.
-- **Tests are named for the behaviour** they check, and live under `test/`.
-- **Conventional Commits** (`feat:`, `fix:`, `docs:`, `test:`, `chore:`, `ci:`).
-- **One plan piece per pull request**, branched from an up-to-date `main`. Docs change in the same
-  pull request as the behaviour they describe.
+- **A value's label is never guessed.** A label or decision looked up from a map may be missing,
+  and that case must be handled, not passed on as `undefined`. (`tsc` with `strict` and
+  `noUncheckedIndexedAccess`; Biome `noNonNullAssertion`)
+- **No `any`.** Tool arguments arrive as untyped JSON, and an `any` would carry them past the
+  checks that decide whether they may reach a sink. Use `unknown` and narrow it. (Biome
+  `noExplicitAny`)
+- **A suppressed type error says why** with `@ts-expect-error <reason>`, so the suppression fails
+  once the error is gone. (Biome `noTsIgnore`)
+- **No `console` in `src/`.** The proxy speaks the stdio protocol on stdout, so one stray
+  `console.log` corrupts the session. (Biome `noConsole`)
+- **`src/core/` imports no MCP SDK, model SDK or Node module** (`@modelcontextprotocol/*`,
+  `@anthropic-ai/*`, `node:*`). Proxy mode and the later runtime mode share the core, so it
+  stays plain TypeScript over data. (Biome `noRestrictedImports` and `useNodejsImportProtocol`)
+- **No dropped promises.** A promise nobody awaits would swallow a failed upstream tool call, and
+  the agent would get no answer and no error. (Biome `noFloatingPromises`)
+- **Named exports only**, so a search for a name finds every use. Config files that a tool needs
+  as a default export are the exception. (Biome `noDefaultExport`)
+- **MCP messages, tool results and the policy file are parsed with a schema** before the core
+  sees them. They are untrusted input; the core trusts its types. (review)
+- **Tests are named for the behaviour they prove**, such as "blocks an address that came only
+  from an email", so a failure reads as the threat that got through. (review)
+- **`@types/node` arrives with the first code that needs it.** Until then no file, tests
+  included, can use Node APIs and still type-check. (`tsc`)
+- **Conventional Commits** for commit messages and pull request titles. (review)
+- **One plan piece per pull request**, branched from an up-to-date `main`, with the docs it makes
+  wrong changed in the same pull request. (review)
+- **Agents open pull requests; a person reviews and merges them.** Agents never merge and never
+  turn on auto-merge. (review)
