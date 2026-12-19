@@ -60,7 +60,8 @@ Plain TypeScript with no MCP, model or I/O code, so both modes use it and it is 
 - **Provenance store:** the trusted values and the untrusted outputs seen in a session. Untrusted
   outputs are capped by size, oldest dropped first, and each drop is reported for the log.
 - **Decision:** `allow`, `ask` or `block`, with the rule and the provenance behind it. An object or
-  array argument is decided on each string inside it, and one unproven string decides the call.
+  array argument is decided on each string inside it, keys included, and one unproven string
+  decides it.
 - **Decision log:** one JSON line per decision, to stderr or a file. Never to stdout, which
   carries the stdio protocol.
 
@@ -92,9 +93,9 @@ The agent connects to the proxy's server side, which lists the upstream tools un
 
 The proxy also stores untrusted outputs. Matching a blocked value against them does not decide
 anything; it explains the block in the log ("this address appeared in the output of
-`read_email`, call 3"). Trust needs an exact match, but the explanation does not: it ignores case,
-compatibility forms such as fullwidth letters, and invisible characters, so a rewritten value is
-still traced to its source.
+`read_email`, call 3"). Trust needs an exact match, but the explanation matches loosely, so a
+rewritten value is still traced to its source (see "trust is exact; explanation is loose" in
+`design/decisions.md`).
 
 Because the check is "prove trusted", a model that rewrites a value (spells an address out,
 encodes it, splits it) gains nothing: the rewritten value is not trusted either. The cost is
@@ -159,6 +160,5 @@ These are documented in the README as well as here.
 ## Where we are
 
 The proxy passes one upstream server's tools through unchanged, over stdio, to hosts on either
-protocol era. The core (labels, provenance store, decisions and the matcher) is built and tested
-on its own in `src/core/`, but the proxy does not use it yet: the policy and the interceptor come
-next, in `plans/2026-12-19-first-slice.md`.
+protocol era. The core is built and unit-tested on its own; the policy and the interceptor that
+connect it to the proxy come next, in `plans/2026-12-19-first-slice.md`.
