@@ -5,6 +5,7 @@
 import type { TrustedLabel, UntrustedLabel } from "./label.ts";
 import { isNonEmpty, type NonEmpty } from "./non-empty.ts";
 import type { ProvenanceStore } from "./provenance-store.ts";
+import { type Leaf, stringLeaves } from "./string-leaves.ts";
 
 /** A tool argument the policy guards, and what happens to a value there that is not proven trusted. */
 export interface Sink {
@@ -17,19 +18,6 @@ export interface Sink {
 export interface SinkArgument {
   readonly sink: Sink;
   readonly value: unknown;
-}
-
-/** Object keys and array indexes from the argument down to a string, outermost first. */
-export type LeafPath = readonly (string | number)[];
-
-/**
- * A string inside an argument. For an object key, `part` is `key`, and `path` ends with that key,
- * as it would for the value stored under it.
- */
-interface Leaf {
-  readonly path: LeafPath;
-  readonly part: "key" | "value";
-  readonly value: string;
 }
 
 export interface TrustedLeaf extends Leaf {
@@ -60,7 +48,7 @@ export type ArgumentDecision =
  * caller must block the call, never allow it.
  */
 export function decideArgument(store: ProvenanceStore, argument: SinkArgument): ArgumentDecision {
-  const leaves = stringLeaves(argument.value, []).map((leaf) => ({
+  const leaves = stringLeaves(argument.value).map((leaf) => ({
     ...leaf,
     label: store.labelOf(leaf.value),
   }));
@@ -70,21 +58,4 @@ export function decideArgument(store: ProvenanceStore, argument: SinkArgument): 
   }
   const trustedLeaves = leaves.filter((leaf): leaf is TrustedLeaf => leaf.label.kind === "trusted");
   return { kind: "allow", sink: argument.sink, trusted: trustedLeaves };
-}
-
-/** Lists every string inside a JSON value in document order, each key before its value. */
-function stringLeaves(value: unknown, path: LeafPath): Leaf[] {
-  if (typeof value === "string") {
-    return [{ path, part: "value", value }];
-  }
-  if (Array.isArray(value)) {
-    return value.flatMap((child, index) => stringLeaves(child, [...path, index]));
-  }
-  if (typeof value === "object" && value !== null) {
-    return Object.entries(value).flatMap(([key, child]) => [
-      { path: [...path, key], part: "key" as const, value: key },
-      ...stringLeaves(child, [...path, key]),
-    ]);
-  }
-  return [];
 }
