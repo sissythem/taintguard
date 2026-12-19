@@ -19,6 +19,17 @@ Run it before every commit. CI runs it too, and the `CI success` job fails if it
 - `plans/2026-12-19-first-slice.md`: the pieces of the current build, in order, with what "done"
   means for each. Read it before starting a piece.
 
+## Upkeep
+
+Dependabot bumps the GitHub Actions and the exact versions in `devDependencies`. It does not touch
+these, so review them by hand:
+
+- `engines.node` (CI reads it, and the README names Node 26): at each new Node long-term-support
+  line.
+- `packageManager` (the pnpm version): when pnpm releases a new major version, and at least
+  quarterly.
+- The `rhysd/actionlint` image tag and digest in `.github/workflows/ci.yml`: at least quarterly.
+
 ## Project rules
 
 Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
