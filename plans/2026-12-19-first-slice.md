@@ -110,7 +110,7 @@ email server.
 | Piece                                      | State       | PR  |
 | ------------------------------------------ | ----------- | --- |
 | 1. Tooling                                 | done        | #4  |
-| 2. Pass-through proxy                      | not started |     |
+| 2. Pass-through proxy                      | in review   | #7  |
 | 3. Core                                    | not started |     |
 | 4. Policy configuration                    | not started |     |
 | 5. Interceptor, approvals and decision log | not started |     |
