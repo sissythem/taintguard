@@ -64,6 +64,9 @@ elicitation support in the client, the call is blocked.
 **Why:** elicitation is the protocol's own way for a server to ask the person something mid-call,
 so no extra UI is needed.
 
+The mechanism named here, `ctx.mcpReq.elicitInput`, is superseded by "approvals return an
+`input_required` result" below.
+
 ## 2026-12-19: blocked calls return a tool error
 
 **Chosen:** a blocked call returns a normal tool result with `isError: true` and a reason, not a
@@ -80,3 +83,83 @@ like a broken server and invites retries.
 into a site. Design notes and decisions are for people changing taintguard, not using it.
 
 **Rules out:** mixing design notes into the user documentation.
+
+## 2026-12-19: the proxy runs from source with Node's type stripping
+
+**Chosen:** the proxy runs as `node src/proxy/main.ts`, with no build step. `tsconfig.json` sets
+`erasableSyntaxOnly`, so `tsc` rejects syntax that type stripping cannot run, and
+`allowImportingTsExtensions` with `noEmit`, so relative imports name the `.ts` file Node loads.
+`@types/node` is pinned to the Node 26 line in `engines` and named in `types`, because TypeScript 7
+includes no `@types` packages by default.
+
+**Why:** Node 26 runs TypeScript directly, so a build adds a step and a `dist/` that can drift from
+the source.
+
+**Rules out:** enums, namespaces and parameter properties, and publishing to npm as it stands. A
+`tsc` build to `dist/` comes back if the proxy is published.
+
+## 2026-12-19: protocol eras on each side of the proxy
+
+**Chosen:** towards the host, `serveStdio` from `@modelcontextprotocol/server/stdio` serves both
+eras: the 2025 `initialize` handshake and the 2026-07-28 `server/discover`. Towards the upstream,
+the client uses the SDK's default, the 2025 `initialize` handshake, with no probe.
+
+**Why:** hosts use either era (see the next entry), and `serveStdio` decides per connection from
+the same server. For the upstream, the SDK's protocol versions guide warns against `mode: 'auto'`
+for a process started per connection: on stdio the probe starts a second copy of the server, and
+a server that ignores the probe stalls start-up until the timeout. The SDK's serving entries
+answer `initialize` unless a server opts out with `legacy: 'reject'`.
+
+**Rules out, for now:** upstream servers that serve only 2026-07-28 and refuse `initialize`.
+Offering `mode: 'auto'` as an option would cover them.
+
+Checked in the SDK's own docs (`modelcontextprotocol/typescript-sdk`, `docs/`):
+`protocol-versions.md`, `serving/stdio.md`, `serving/legacy-clients.md`,
+`advanced/low-level-server.md` and `testing.md`, against the installed 2.6.0 type declarations.
+
+## 2026-12-19: Claude Code negotiates 2026-07-28 and supports elicitation
+
+**Found:** Claude Code 2.1.352, run as `claude -p` with a throwaway stdio server that recorded each
+line, opens with `server/discover` and protocol version `2026-07-28`. Its client capabilities
+include `elicitation` with `form` and `url`, and `roots`. When the server answers that probe with
+"method not found", Claude Code falls back to `initialize` with protocol version `2025-11-25`, and
+again declares `elicitation` with `form` and `url`. In front of the taintguard proxy it stays on
+2026-07-28 and lists and calls tools through it.
+
+**Not checked:** Claude Desktop, IDE hosts and other clients. Whether Claude Code acts on an
+`input_required` result is for piece 5 to test.
+
+**So:** the proxy must work on both eras, and the tests cover both. Approvals can rely on
+elicitation in Claude Code on either era.
+
+## 2026-12-19: approvals return an `input_required` result
+
+**Chosen:** to ask the person, the proxy's `tools/call` handler returns `inputRequired(...)` with
+an elicitation request. This replaces `ctx.mcpReq.elicitInput` from "approvals through MCP
+elicitation" above; the decision to ask through elicitation, and to block when the client cannot
+elicit, stands.
+
+**Why:** the SDK's elicitation and `input_required` guides say `elicitInput` throws on a
+2026-07-28 connection, which is the era Claude Code chooses. On a 2025-era connection the SDK's
+legacy shim, on by default, sends the same request as `elicitation/create` and calls the handler
+again with the answer. For a client that does not declare elicitation, the SDK rejects the call
+with protocol error `-32021` before anything is sent. Piece 5 therefore checks the client's
+capability first and blocks with `isError: true`, as decided.
+
+**Rules out:** pushing requests to the client from inside a handler.
+
+## 2026-12-19: the pass-through forwards tools, one request at a time
+
+**Chosen:** the proxy's server side is the SDK's low-level `Server`, with handlers for `tools/list`
+and `tools/call` that send each request to the upstream with `Client.request` and return the
+answer unchanged. The SDK parses every message on both sides with the protocol's schemas, so the
+proxy adds no schema of its own. The upstream gets the proxy's whole environment, as it would
+from the host, and writes its stderr to the proxy's stderr.
+
+**Why:** `McpServer.registerTool` expects tools defined in the proxy, and `Client.listTools` and
+`Client.callTool` merge pages, cache and check results against output schemas. A pass-through
+leaves that to the host.
+
+**Known gaps:** only tools pass through; resources, prompts, progress and `list_changed`
+notifications do not. The `_meta` of a request is not forwarded. A call to the upstream fails after
+the SDK's default 60-second timeout, even when the host would wait longer.
