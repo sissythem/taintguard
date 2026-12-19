@@ -43,9 +43,10 @@ Each piece is one pull request that leaves `main` working.
 ### 1. Tooling
 
 - **Changes:** `package.json`, `tsconfig.json`, Biome and Vitest config, `pnpm check` (format,
-  lint, `tsc --noEmit`, tests), a GitHub Actions workflow running it. `AGENTS.md` (what the
-  project is, the check command, each doc and when to read it) and a `CLAUDE.md` that only points
-  to it.
+  lint, `tsc --noEmit`, tests), a job in `.github/workflows/ci.yml` running it and listed in
+  the `CI success` job's `needs`, and an npm entry in `.github/dependabot.yml`. `AGENTS.md` (what
+  the project is, the check command, each doc and when to read it) and a `CLAUDE.md` that only
+  points to it.
 - **Done when:** `pnpm check` passes locally and in CI on a trivial test.
 
 ### 2. Pass-through proxy (riskiest, so early)
