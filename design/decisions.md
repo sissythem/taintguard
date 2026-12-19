@@ -129,8 +129,11 @@ again declares `elicitation` with `form` and `url`. In front of the taintguard p
 **Not checked:** Claude Desktop, IDE hosts and other clients. Whether Claude Code acts on an
 `input_required` result is for piece 5 to test.
 
-**So:** the proxy must work on both eras, and the tests cover both. Approvals can rely on
-elicitation in Claude Code on either era.
+**So:** the proxy must work on both eras, and the tests cover both. Claude Code declares
+elicitation on both eras; piece 5 tests whether it answers an `input_required` result.
+
+To repeat the check, register a stdio server that appends each line it receives to a file, and run
+`claude -p "<prompt>" --mcp-config <file> --strict-mcp-config`.
 
 ## 2026-12-19: approvals return an `input_required` result
 
@@ -160,6 +163,15 @@ from the host, and writes its stderr to the proxy's stderr.
 `Client.callTool` merge pages, cache and check results against output schemas. A pass-through
 leaves that to the host.
 
-**Known gaps:** only tools pass through; resources, prompts, progress and `list_changed`
-notifications do not. The `_meta` of a request is not forwarded. A call to the upstream fails after
-the SDK's default 60-second timeout, even when the host would wait longer.
+**Rules out:** relaying anything but tools in this slice.
+
+**Known gaps:**
+
+- Resources, prompts, progress and `list_changed` notifications do not pass through.
+- Requests from the upstream to the client (`elicitation/create`, `sampling/createMessage`,
+  `roots/list`) and its `notifications/message` log lines are not relayed.
+- The `_meta` of a request is not forwarded.
+- A call to the upstream fails after the SDK's default 60-second timeout, even when the host would
+  wait longer.
+- A call in flight when the upstream dies gets no answer: the proxy exits, and the host sees the
+  connection close.
