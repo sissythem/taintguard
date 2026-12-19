@@ -1,7 +1,7 @@
 // The decision log: one JSON line per decision, to stderr or a file, never to stdout, which carries
 // the protocol. `design/decisions.md` ("the decision log") describes each line and why a failed
 // write stops the proxy.
-import { fstatSync, openSync, writeSync } from "node:fs";
+import { fstatSync, openSync, type Stats, statSync, writeSync } from "node:fs";
 import type { CallDecisionKind, CallFinding } from "../core/call-decision.ts";
 import type { ToolCall } from "../core/label.ts";
 
@@ -105,26 +105,48 @@ export function openLogDestination(
 }
 
 function openForAppending(file: string): number {
+  // Checked before opening as well as after: on Linux, opening `/dev/stdout` fails outright when
+  // stdout is a socket, and the person should still learn why the path is refused.
+  if (pathIsStdout(file)) {
+    throw stdoutRefusal(file);
+  }
   let descriptor: number;
   try {
     descriptor = openSync(file, "a", 0o600);
   } catch (error) {
     throw new DecisionLogError(`Could not open the decision log ${JSON.stringify(file)}.`, error);
   }
-  if (isStdout(descriptor)) {
-    throw new DecisionLogError(
-      `The decision log ${JSON.stringify(file)} is the proxy's stdout, which carries only protocol messages.`,
-      undefined,
-    );
+  if (isStdout(fstatSync(descriptor))) {
+    throw stdoutRefusal(file);
   }
   return descriptor;
 }
 
-/** Whether a descriptor is the same file as stdout, as `/dev/stdout` or `/dev/fd/1` would be. */
-function isStdout(descriptor: number): boolean {
-  const opened = fstatSync(descriptor);
+function stdoutRefusal(file: string): DecisionLogError {
+  return new DecisionLogError(
+    `The decision log ${JSON.stringify(file)} is the proxy's stdout, which carries only protocol messages.`,
+    undefined,
+  );
+}
+
+/**
+ * Whether a path names stdout, following links such as `/dev/stdout`. A path that cannot be read
+ * yet, such as a log file still to be created, does not.
+ */
+function pathIsStdout(file: string): boolean {
+  let stats: Stats;
+  try {
+    stats = statSync(file);
+  } catch {
+    return false;
+  }
+  return isStdout(stats);
+}
+
+/** Whether a file is the same file as stdout, as `/dev/stdout` or `/dev/fd/1` would be. */
+function isStdout(file: Stats): boolean {
   const stdout = fstatSync(1);
-  return opened.dev === stdout.dev && opened.ino === stdout.ino;
+  return file.dev === stdout.dev && file.ino === stdout.ino;
 }
 
 /** `writeSync` may write part of its input, so it is called until every byte is written. */
