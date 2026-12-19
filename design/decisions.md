@@ -175,3 +175,59 @@ leaves that to the host.
   wait longer.
 - A call in flight when the upstream dies gets no answer: the proxy exits, and the host sees the
   connection close.
+
+## 2026-12-19: trust is exact; explanation is loose
+
+**Chosen:** a value is proven trusted only when it equals a trusted value exactly, with no case
+folding or Unicode normalisation. The matcher that explains blocks is loose. It removes invisible
+characters (Unicode default-ignorable code points, such as the zero-width space and the soft
+hyphen), then applies NFKC and lower case, to both the value and each stored untrusted output. It
+then searches for the value as a substring of each output. Invisible characters go first, so one
+placed between a letter and its accent cannot stop NFKC from joining them.
+
+**Why:** a variant is a different string at the sink. `Friend@example.org` and
+`friend@example.org` may reach different mailboxes, and a fullwidth or zero-width copy of a
+trusted value was not what the person typed, so fail closed treats it as unproven. The explanation
+should still name the source of a value the model rewrote, or the log would say "unknown origin"
+for exactly the attack it exists to explain.
+
+**Rules out:** hashing stored outputs (the core has no Web Crypto, and an exact hash would miss
+the rewritten values the matcher is for), and fuzzy matching such as edit distance, which would
+name sources that are not there.
+
+## 2026-12-19: the provenance store caps untrusted outputs, not trusted values
+
+**Chosen:** the store is given a limit on the total characters of untrusted output when it is
+created. Each output is normalised for the matcher once, when it is recorded; the limit counts its
+original length. Recording an output drops the oldest outputs until it fits, and returns the tool
+call and size of each output it dropped, but not its text, so piece 5 can log the drop. An output
+larger than the whole limit is not kept, and is returned as dropped. Trusted values are not
+capped, and a value trusted twice keeps its first reason.
+
+**Why:** dropping an untrusted output is safe, because it only explains a decision and never
+grants trust. Dropping a trusted value would change decisions mid-session (a value allowed a minute
+ago would start to ask), which is harder to explain than a longer explanation gap. Trusted values
+come from the host's declarations, the policy's allowlist and trusted tools, and keeping only the
+first reason stops a value returned on every call from growing the store.
+
+**Rules out, for now:** a cap on trusted values. If piece 5 records whole trusted tool outputs and
+they grow large, this is revisited.
+
+## 2026-12-19: sink arguments are decided on each string inside them, keys included
+
+**Chosen:** an object or array argument is walked, and each string inside it is labelled, object
+keys included, since a key is a string that reaches the tool too. One unproven string decides the
+argument, and the decision lists every unproven string with its path and whether it is a key or a
+value, so an approval prompt shows all of them. Numbers, booleans and `null` are not checked, so
+an argument with no strings at all is allowed. An empty string is a string like any other: it is
+unproven unless it was declared, which is deliberate fail-closed behaviour.
+
+Arguments arrive as parsed JSON, which is a finite tree. A value too deep to walk, or one that
+contains itself, makes the walk throw, and a throw means "no decision": piece 5 must turn it into
+a block and never swallow it.
+
+**Why:** the plan names string leaves, and text is how untrusted data carries an address, a URL or
+an instruction. An argument with no strings carries none of that.
+
+**Rules out, for now:** checking numbers. A number can still be untrusted data (an amount or an
+account number copied from an email), so a sink that takes one may need it later.

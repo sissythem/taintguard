@@ -3,8 +3,9 @@
 Data-flow control for AI agents: a proxy between an agent and its MCP tools that stops untrusted
 data, such as text from an email or a web page, from reaching sensitive tool arguments.
 
-**Status:** a pass-through proxy. It forwards one MCP server's tools unchanged and does not check
-anything yet. See `design/overview.md` for the design and `plans/` for the build.
+**Status:** a pass-through proxy. It forwards one MCP server's tools unchanged and checks nothing
+yet, because the core that decides each call is not wired in. See `design/overview.md` for the
+design and `plans/` for the build.
 
 ## Development
 

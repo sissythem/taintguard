@@ -52,12 +52,16 @@ origin is known to be trusted, or when a person approves it.
 
 Plain TypeScript with no MCP, model or I/O code, so both modes use it and it is easy to test.
 
-- **Label:** where a value came from (`trusted`, with the reason, or `untrusted`, with the tool
-  call that produced it). A value built from several inputs takes the least trusted label.
+- **Label:** where a value came from: `trusted`, with the reason, or `untrusted`, with the tool
+  calls it came from, or an unknown origin when nothing explains it. A value built from several
+  inputs takes the least trusted label.
 - **Policy:** which tools are sources, which tool arguments are sinks, and what a sink accepts:
   trusted only, or untrusted with a person's approval. Unknown tools and arguments fail at start.
-- **Provenance store:** the trusted values and the untrusted outputs seen in a session.
-- **Decision:** `allow`, `ask` or `block`, with the rule and the provenance behind it.
+- **Provenance store:** the trusted values and the untrusted outputs seen in a session. Untrusted
+  outputs are capped by size, oldest dropped first, and each drop is reported for the log.
+- **Decision:** `allow`, `ask` or `block`, with the rule and the provenance behind it. An object or
+  array argument is decided on each string inside it, keys included, and one unproven string
+  decides it.
 - **Decision log:** one JSON line per decision, to stderr or a file. Never to stdout, which
   carries the stdio protocol.
 
@@ -89,7 +93,9 @@ The agent connects to the proxy's server side, which lists the upstream tools un
 
 The proxy also stores untrusted outputs. Matching a blocked value against them does not decide
 anything; it explains the block in the log ("this address appeared in the output of
-`read_email`, call 3").
+`read_email`, call 3"). Trust needs an exact match, but the explanation matches loosely, so a
+rewritten value is still traced to its source (see "trust is exact; explanation is loose" in
+`design/decisions.md`).
 
 Because the check is "prove trusted", a model that rewrites a value (spells an address out,
 encodes it, splits it) gains nothing: the rewritten value is not trusted either. The cost is
@@ -154,5 +160,5 @@ These are documented in the README as well as here.
 ## Where we are
 
 The proxy passes one upstream server's tools through unchanged, over stdio, to hosts on either
-protocol era. It checks nothing yet: the core, the policy and the interceptor come next, in
-`plans/2026-12-19-first-slice.md`.
+protocol era. The core is built and unit-tested on its own; the policy and the interceptor that
+connect it to the proxy come next, in `plans/2026-12-19-first-slice.md`.
