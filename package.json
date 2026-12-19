@@ -12,12 +12,13 @@
   "scripts": {
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "lint": "biome ci --error-on-warnings",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc",
     "test": "vitest run",
     "fix": "biome check --write"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.12",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
