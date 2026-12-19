@@ -22,12 +22,12 @@ blocked.
 
 **Alternatives:**
 
-- *Detect taint by matching arguments against untrusted output, and allow everything else:*
+- _Detect taint by matching arguments against untrusted output, and allow everything else:_
   simple, but fails open. A model that rewrites the value gets past it. Matching is kept only to
   explain blocks in the log.
-- *An LLM judge on every sink call:* slow, costly, and can itself be injected. Ruled out as the
+- _An LLM judge on every sink call:_ slow, costly, and can itself be injected. Ruled out as the
   check; may come later as an extra signal in the log.
-- *Labelling everything after the first untrusted read as untrusted, with no approval path:*
+- _Labelling everything after the first untrusted read as untrusted, with no approval path:_
   sound, but blocks most useful work.
 
 **Trade-off:** safe against rewritten values, at the cost of more approval prompts when the host
