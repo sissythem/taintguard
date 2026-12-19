@@ -9,5 +9,12 @@ updates:
     groups:
       actions:
         update-types: [minor, patch]
-  # The npm entry is added with package.json in the first build piece; Dependabot fails an
-  # update run for an ecosystem with no manifest.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        update-types: [minor, patch]
