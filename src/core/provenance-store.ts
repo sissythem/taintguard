@@ -1,13 +1,5 @@
-import {
-  type Label,
-  type ToolCall,
-  type TrustReason,
-  trusted,
-  type UntrustedOrigin,
-  untrusted,
-} from "./label.ts";
-import { traceToOutputs, type UntrustedOutput } from "./matcher.ts";
-import { isNonEmpty } from "./non-empty.ts";
+import { type Label, type ToolCall, type TrustReason, trusted, untrusted } from "./label.ts";
+import { type SearchableOutput, toSearchable, traceToOutputs } from "./matcher.ts";
 
 export interface ProvenanceStoreLimits {
   /**
@@ -17,9 +9,20 @@ export interface ProvenanceStoreLimits {
   readonly untrustedCharacterLimit: number;
 }
 
+/** Text a tool returned that the policy marks as untrusted. */
+export interface UntrustedOutput {
+  readonly call: ToolCall;
+  readonly text: string;
+}
+
 /** An untrusted output the store no longer keeps. It holds no text, so it is safe to log. */
 export interface DroppedOutput {
   readonly call: ToolCall;
+  readonly characters: number;
+}
+
+interface StoredOutput {
+  readonly searchable: SearchableOutput;
   readonly characters: number;
 }
 
@@ -28,13 +31,12 @@ export interface DroppedOutput {
  *
  * Untrusted outputs are capped, because tool outputs can be large and a session can be long.
  * Dropping one is safe: an untrusted output only explains a decision and never makes a value
- * trusted. Trusted values are not capped: they come from the host's declarations, the policy's
- * allowlist and trusted tools, and dropping one would change decisions, not just explanations.
+ * trusted. Trusted values are not capped; `design/decisions.md` says why.
  */
 export class ProvenanceStore {
   readonly #untrustedCharacterLimit: number;
   readonly #trustReasons = new Map<string, TrustReason>();
-  readonly #untrustedOutputs: UntrustedOutput[] = [];
+  readonly #untrustedOutputs: StoredOutput[] = [];
   #untrustedCharacters = 0;
 
   constructor(limits: ProvenanceStoreLimits) {
@@ -62,18 +64,18 @@ export class ProvenanceStore {
    * first. An output larger than the whole limit is not kept, and is returned as dropped itself.
    */
   recordUntrustedOutput(output: UntrustedOutput): DroppedOutput[] {
-    if (output.text.length > this.#untrustedCharacterLimit) {
-      return [describeDropped(output)];
+    const characters = output.text.length;
+    if (characters > this.#untrustedCharacterLimit) {
+      return [{ call: output.call, characters }];
     }
-    const dropped = this.#dropOldestUntil(this.#untrustedCharacterLimit - output.text.length);
-    this.#untrustedOutputs.push(output);
-    this.#untrustedCharacters += output.text.length;
+    const dropped = this.#dropOldestUntil(this.#untrustedCharacterLimit - characters);
+    this.#untrustedOutputs.push({ searchable: toSearchable(output.call, output.text), characters });
+    this.#untrustedCharacters += characters;
     return dropped;
   }
 
   /**
-   * The label of a value at a sink. It is trusted only if it equals a trusted value exactly: no
-   * case folding or Unicode normalisation, because a variant is a different string at the sink.
+   * The label of a value at a sink. It is trusted only if it equals a trusted value exactly.
    * Anything else is untrusted, with the outputs it appears in as its origins, or an unknown
    * origin when none contains it.
    */
@@ -82,10 +84,12 @@ export class ProvenanceStore {
     if (reason !== undefined) {
       return trusted(reason);
     }
-    const origins: UntrustedOrigin[] = traceToOutputs(value, this.#untrustedOutputs).map(
-      (call) => ({ kind: "tool-output", call }),
-    );
-    return isNonEmpty(origins) ? { kind: "untrusted", origins } : untrusted({ kind: "unknown" });
+    const searchable = this.#untrustedOutputs.map((stored) => stored.searchable);
+    const calls = traceToOutputs(value, searchable);
+    if (calls.length === 0) {
+      return untrusted({ kind: "unknown" });
+    }
+    return { kind: "untrusted", origins: calls.map((call) => ({ kind: "tool-output", call })) };
   }
 
   #dropOldestUntil(characterBudget: number): DroppedOutput[] {
@@ -95,13 +99,9 @@ export class ProvenanceStore {
       if (oldest === undefined) {
         break;
       }
-      this.#untrustedCharacters -= oldest.text.length;
-      dropped.push(describeDropped(oldest));
+      this.#untrustedCharacters -= oldest.characters;
+      dropped.push({ call: oldest.searchable.call, characters: oldest.characters });
     }
     return dropped;
   }
-}
-
-function describeDropped(output: UntrustedOutput): DroppedOutput {
-  return { call: output.call, characters: output.text.length };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ToolCall, untrusted } from "../../src/core/label.ts";
+import { type ToolCall, trusted, untrusted } from "../../src/core/label.ts";
 import { ProvenanceStore } from "../../src/core/provenance-store.ts";
 
 const typedAddress = "friend@example.org";
@@ -107,7 +107,25 @@ describe("ProvenanceStore cap on untrusted outputs", () => {
     const dropped = store.recordUntrustedOutput({ call: second, text: "b".repeat(11) });
 
     expect(dropped).toEqual([{ call: second, characters: 11 }]);
+    expect(store.labelOf("b".repeat(11))).toEqual(fromNowhere);
     expect(store.labelOf("aaaa")).toEqual(outputOf(first));
+  });
+
+  it("keeps an output exactly as large as the cap", () => {
+    const store = new ProvenanceStore({ untrustedCharacterLimit: 10 });
+
+    expect(store.recordUntrustedOutput({ call: first, text: "a".repeat(10) })).toEqual([]);
+    expect(store.labelOf("a".repeat(10))).toEqual(outputOf(first));
+  });
+
+  it("keeps a trusted value trusted after an output that also contained it is dropped", () => {
+    const store = new ProvenanceStore({ untrustedCharacterLimit: 10 });
+    store.recordTrusted("aaaa", { kind: "declared-by-host" });
+    store.recordUntrustedOutput({ call: first, text: "aaaa" });
+
+    store.recordUntrustedOutput({ call: second, text: "b".repeat(10) });
+
+    expect(store.labelOf("aaaa")).toEqual(trusted({ kind: "declared-by-host" }));
   });
 
   it.each([0, -1, 1.5, Number.NaN])("rejects a cap of %s characters", (limit) => {
