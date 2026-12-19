@@ -335,3 +335,18 @@ a schema of our own for the tool list.
 and the proxy does not relay `list_changed` (see "the pass-through forwards tools" above). An
 argument that a tool accepts without naming it in `properties` cannot be a sink, and piece 5 must
 not let such an argument past a sink tool unchecked (see the plan's edge cases).
+
+## 2026-12-19: piece 5 is split into the interceptor (5a) and approvals (5b)
+
+**Chosen:** piece 5 becomes two pull requests. 5a wires the core and the policy into the proxy:
+start-up checks, the interceptor that allows or blocks each call, `taintguard/declare_trusted` and
+the decision log. 5b adds approvals through `input_required`. Until 5b lands, a call that would be
+asked about is blocked, with a reason saying it needs a person's approval.
+
+**Why:** piece 5 was the largest in the plan, and approvals carry their own risks: an approval
+must be bound to the exact call it was asked for, and the answer comes back through the client.
+Split, each pull request can be reviewed on its own. Blocking an `ask` until then is fail closed:
+nothing reaches a sink that 5a cannot prove trusted.
+
+**Rules out:** shipping 5a with `ask` treated as `allow`, which would let unproven values through
+until 5b.

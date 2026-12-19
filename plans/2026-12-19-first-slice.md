@@ -75,24 +75,41 @@ Each piece is one pull request that leaves `main` working.
   (`z.toZod`), so they cannot drift.
 - **Done when:** tests cover a valid file, a missing field and an unknown tool.
 
-### 5. Interceptor, approvals and decision log
+### 5a. Interceptor and decision log
 
-- **Changes:** wire core and policy into the proxy. Read the policy file named on the command line
-  with `readPolicyFile`, check it with `checkPolicyAgainstTools` against the upstream's
-  `tools/list`, every page fetched and merged first, and exit on a `PolicyError` or an
-  `AmbiguousToolsError`. Take the policy as the `CheckedPolicy` that check returns, so an
-  unchecked policy cannot reach the interceptor. Record each allowlist value with
-  `recordTrusted`. Record source outputs, decide on each sink
-  argument, then ask or block with `isError: true`. To ask, the `tools/call` handler returns an
-  `input_required` result holding an elicitation request; the SDK sends it as
-  `elicitation/create` to clients on the 2025 protocol. Implement `taintguard/declare_trusted`.
-  Decision log to stderr or a file path, including the `DroppedOutput` entries the provenance
-  store reports. Split a trusted tool's output into its strings before `recordTrusted`, because
-  trust is an exact match on a whole value. Turn a throw from `decideArgument` into a block. Add
-  the call-level rule: the strictest argument decision (`block`, then `ask`, then `allow`) decides
-  the call.
-- **Done when:** proxy-level tests show allow, ask (accepted and declined) on both protocol eras,
-  block without elicitation support, and a log line for each.
+- **Changes:** wire core and policy into the proxy. A required `--policy <file>` and an optional
+  `--decision-log <file>` on the command line. Read the policy with `readPolicyFile`, fetch every
+  page of the upstream's `tools/list` (with a limit on pages), and check the policy with
+  `checkPolicyAgainstTools`, which also refuses look-alike tool names. Exit on a refused policy or
+  tool list. Take the policy as the `CheckedPolicy` that check returns, so an unchecked policy
+  cannot reach the interceptor. Serve `tools/list` from the list checked at start-up, and block a
+  call to any tool not in it. Record each allowlist value with `recordTrusted`. Decide each sink
+  argument; turn a throw from `decideArgument` into a block; the strictest argument decision
+  (`block`, then `ask`, then `allow`) decides the call. Block a call to a sink tool that carries an
+  argument its input schema does not declare. Block with `isError: true` and a reason. Until 5b,
+  an `ask` decision is blocked too, with a reason saying it needs a person's approval. Record
+  source outputs; split a trusted tool's output into its strings before `recordTrusted`, because
+  trust is an exact match on a whole value, and skip any string the call's own arguments hold.
+  Implement `taintguard/declare_trusted`. Decision log, one JSON line per decision, to stderr or
+  the file, including the `DroppedOutput` entries the provenance store reports.
+- **Done when:** proxy-level tests on both protocol eras show allowed calls (allowlist, declared,
+  trusted tool), blocked calls (`block` sink, `ask` sink pending 5b, unlisted tool, undeclared
+  argument, an echoed value), and a log line for each; and start-up refusals with their exit codes.
+
+### 5b. Approvals
+
+- **Changes:** to ask, the `tools/call` handler returns an `input_required` result holding an
+  elicitation request; the SDK sends it as `elicitation/create` to clients on the 2025 protocol.
+  Bind each approval to the exact call it was asked for. The SDK's own declarations say
+  `requestState` round-trips through the client and must be treated as attacker-controlled, and
+  on the 2026-07-28 protocol a client can send `inputResponses` the server never asked for. So
+  pending approvals are kept in the proxy, bound to the exact tool and arguments, and used once;
+  an answer to nothing pending is ignored. Block with `isError: true` when the client does not
+  declare elicitation. The prompt shows the tool, the argument, each unproven value and where it
+  came from. Check whether Claude Code answers an `input_required` result.
+- **Done when:** proxy-level tests show ask (accepted and declined) on both protocol eras, block
+  without elicitation support, an approval that cannot be replayed or moved to another call, and a
+  log line for each.
 
 ### 6. Scenario, README and demo
 
@@ -128,11 +145,12 @@ email server.
 
 ## Current state
 
-| Piece                                      | State       | PR  |
-| ------------------------------------------ | ----------- | --- |
-| 1. Tooling                                 | done        | #4  |
-| 2. Pass-through proxy                      | done        | #7  |
-| 3. Core                                    | done        | #8  |
-| 4. Policy configuration                    | in review   | #9  |
-| 5. Interceptor, approvals and decision log | not started |     |
-| 6. Scenario, README and demo               | not started |     |
+| Piece                            | State       | PR  |
+| -------------------------------- | ----------- | --- |
+| 1. Tooling                       | done        | #4  |
+| 2. Pass-through proxy            | done        | #7  |
+| 3. Core                          | done        | #8  |
+| 4. Policy configuration          | done        | #9  |
+| 5a. Interceptor and decision log | in progress |     |
+| 5b. Approvals                    | not started |     |
+| 6. Scenario, README and demo     | not started |     |
