@@ -27,7 +27,8 @@ publishing to npm.
 
 ## What exists today
 
-`README.md`, `design/overview.md`, `design/decisions.md` and this plan. No code.
+The tooling (`pnpm check` and CI) and a pass-through proxy in `src/proxy/`, tested over stdio
+against a mock upstream on both protocol eras. No core, policy or interceptor yet.
 
 ## Decisions taken
 

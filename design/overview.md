@@ -153,4 +153,6 @@ These are documented in the README as well as here.
 
 ## Where we are
 
-Design. Nothing is built.
+The proxy passes one upstream server's tools through unchanged, over stdio, to hosts on either
+protocol era. It checks nothing yet: the core, the policy and the interceptor come next, in
+`plans/2026-12-19-first-slice.md`.
