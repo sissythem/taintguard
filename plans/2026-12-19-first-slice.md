@@ -27,8 +27,9 @@ publishing to npm.
 
 ## What exists today
 
-The tooling (`pnpm check` and CI) and a pass-through proxy in `src/proxy/`, tested over stdio
-against a mock upstream on both protocol eras. No core, policy or interceptor yet.
+The tooling (`pnpm check` and CI), a pass-through proxy in `src/proxy/`, tested over stdio
+against a mock upstream on both protocol eras, and the core in `src/core/` with unit tests. No
+policy or interceptor yet, so the proxy checks nothing.
 
 ## Decisions taken
 
@@ -110,8 +111,8 @@ email server.
 | Piece                                      | State       | PR  |
 | ------------------------------------------ | ----------- | --- |
 | 1. Tooling                                 | done        | #4  |
-| 2. Pass-through proxy                      | in review   | #7  |
-| 3. Core                                    | not started |     |
+| 2. Pass-through proxy                      | done        | #7  |
+| 3. Core                                    | in review   | #8  |
 | 4. Policy configuration                    | not started |     |
 | 5. Interceptor, approvals and decision log | not started |     |
 | 6. Scenario, README and demo               | not started |     |
