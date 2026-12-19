@@ -71,3 +71,12 @@ JSON-RPC protocol error.
 
 **Why:** the model sees tool errors and can tell the person what happened; a protocol error looks
 like a broken server and invites retries.
+
+## 2026-12-19: design docs live in `design/`
+
+**Chosen:** the overview and this decision log live in `design/`, beside `plans/`.
+
+**Why:** `docs/` is kept for documentation of the project for its users, which may later be built
+into a site. Design notes and decisions are for people changing taintguard, not using it.
+
+**Rules out:** mixing design notes into the user documentation.

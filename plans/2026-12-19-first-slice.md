@@ -3,7 +3,7 @@
 ## Problem
 
 An agent that reads untrusted text can be steered into a tool call that sends data out. The
-design in `docs/overview.md` stops that by allowing only values proven trusted to reach sensitive
+design in `design/overview.md` stops that by allowing only values proven trusted to reach sensitive
 tool arguments. Nothing is built yet. This slice builds the shared core and proxy mode; runtime
 mode gets its own plan once the core exists.
 
@@ -27,11 +27,11 @@ publishing to npm.
 
 ## What exists today
 
-`README.md`, `docs/overview.md`, `docs/decisions.md` and this plan. No code.
+`README.md`, `design/overview.md`, `design/decisions.md` and this plan. No code.
 
 ## Decisions taken
 
-See `docs/decisions.md`: TypeScript on the v2 MCP SDK, fail closed, two modes on one core, stdio
+See `design/decisions.md`: TypeScript on the v2 MCP SDK, fail closed, two modes on one core, stdio
 first, approvals through elicitation, blocked calls as tool errors. Tooling: pnpm, TypeScript with
 `strict` and `noUncheckedIndexedAccess`, Biome, Vitest, zod at every boundary, and the Node LTS
 version pinned in `engines`.
@@ -55,7 +55,7 @@ Each piece is one pull request that leaves `main` working.
   client side. A mock upstream server in `test/fixtures/`.
 - **Done when:** a test starts the proxy over stdio with the mock upstream, lists its tools and
   calls one, and gets the same results as calling the mock directly. Record which protocol era
-  hosts negotiate, and whether they support elicitation, in `docs/decisions.md`.
+  hosts negotiate, and whether they support elicitation, in `design/decisions.md`.
 
 ### 3. Core
 
@@ -83,7 +83,7 @@ Each piece is one pull request that leaves `main` working.
 
 - **Changes:** a mock email server with a planted email, the scenario tests, a README with a
   quickstart from a clean clone, the Claude Code configuration to run it, and a "Known gaps"
-  section matching `docs/overview.md`.
+  section matching `design/overview.md`.
 - **Done when:** the quickstart works from a fresh clone, and the scenario tests pass in CI.
 
 ## Edge cases and risks

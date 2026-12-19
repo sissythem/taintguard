@@ -1,7 +1,7 @@
 # taintguard overview
 
 What taintguard is, why it exists, how its parts fit, and where it stands. Read this before any
-other doc. Decisions and their reasons are in `docs/decisions.md`; the first build is planned in
+other doc. Decisions and their reasons are in `design/decisions.md`; the first build is planned in
 `plans/2026-12-19-first-slice.md`.
 
 ## What it is
