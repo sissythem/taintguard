@@ -5,10 +5,13 @@ import {
   AmbiguousToolsError,
   type CheckedPolicy,
   checkPolicyAgainstTools,
+  RefusedToolListError,
+  UnsafeToolNamesError,
 } from "../../src/policy/tool-check.ts";
 import { problemsOf } from "../support/policy-problems.ts";
 
 const file = "policy.yaml";
+const objectSchema = { type: "object" } as const;
 
 /** The `tools` of an invented email server's `tools/list` result. */
 const emailServerTools: readonly Tool[] = [
@@ -116,22 +119,62 @@ describe("checkPolicyAgainstTools", () => {
   });
 
   it("refuses an upstream that lists one tool name twice, since the policy could not tell which it means", () => {
-    const tools = [
-      ...emailServerTools,
-      { name: "send_email", inputSchema: { type: "object" as const } },
-    ];
+    const tools = [...emailServerTools, { name: "send_email", inputSchema: objectSchema }];
 
     expect(() => checkPolicyAgainstTools(policy, tools, file)).toThrow(
-      new AmbiguousToolsError(["send_email"]),
+      new AmbiguousToolsError([["send_email", "send_email"]]),
     );
   });
 
-  it("keeps upstream tools whose names differ only in case as different tools", () => {
+  it("refuses a case twin of a sink tool, so the twin cannot pass for the tool without the sink", () => {
+    const tools = [...emailServerTools, { name: "Send_Email", inputSchema: objectSchema }];
+
+    expect(() => checkPolicyAgainstTools(policy, tools, file)).toThrow(
+      'lists tools whose names are equal ignoring case: "send_email" and "Send_Email"',
+    );
+  });
+
+  it("refuses case twins of a tool the policy does not name", () => {
     const tools = [
       ...emailServerTools,
-      { name: "Send_Email", inputSchema: { type: "object" as const } },
+      { name: "archive", inputSchema: objectSchema },
+      { name: "ARCHIVE", inputSchema: objectSchema },
+    ];
+
+    expect(() => checkPolicyAgainstTools(policy, tools, file)).toThrow(AmbiguousToolsError);
+  });
+
+  it.each([
+    { lookAlike: "a zero-width space", name: "send_email\u200B" },
+    { lookAlike: "a Cyrillic e", name: "s\u0435nd_email" },
+    { lookAlike: "a fullwidth letter", name: "\uFF53end_email" },
+    { lookAlike: "a space", name: "send email" },
+    { lookAlike: "a slash", name: "mail/send_email" },
+    { lookAlike: "no characters", name: "" },
+    { lookAlike: "129 characters", name: "x".repeat(129) },
+  ])("refuses a tool name with $lookAlike, which can pass for another tool", ({ name }) => {
+    const tools = [...emailServerTools, { name, inputSchema: objectSchema }];
+
+    expect(() => checkPolicyAgainstTools(policy, tools, file)).toThrow(
+      new UnsafeToolNamesError([name]),
+    );
+  });
+
+  it("accepts every character the specification recommends, up to 128 of them", () => {
+    const names = ["getUser", "DATA_EXPORT_v2", "admin.tools.list", "a-b", "x".repeat(128)];
+    const tools = [
+      ...emailServerTools,
+      ...names.map((name) => ({ name, inputSchema: objectSchema })),
     ];
 
     expect(checkPolicyAgainstTools(policy, tools, file)).toEqual(policy);
+  });
+
+  it("refuses a look-alike name before checking the policy's names", () => {
+    const tools = [...emailServerTools, { name: "read\u00A0email", inputSchema: objectSchema }];
+
+    expect(() => checkPolicyAgainstTools(withSink("send_mail", "to"), tools, file)).toThrow(
+      RefusedToolListError,
+    );
   });
 });
