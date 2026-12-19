@@ -28,20 +28,19 @@ publishing to npm.
 ## Decisions taken
 
 See `docs/decisions.md`: TypeScript on the v2 MCP SDK, stdio first, value matching, blocked calls
-as tool errors. Tooling follows `docs/ways-of-working/typescript.md` once piece 1 copies it in:
-pnpm, `strict` and `noUncheckedIndexedAccess`, Biome, Vitest, zod at the boundary, Node LTS pinned.
+as tool errors. Tooling: pnpm, TypeScript with `strict` and `noUncheckedIndexedAccess`, Biome,
+Vitest, zod at every boundary, and the Node LTS version pinned in `engines`.
 
 ## Pieces
 
 Each piece is one pull request that leaves `main` working.
 
-### 1. Tooling and ways of working
+### 1. Tooling
 
 - **Changes:** `package.json`, `tsconfig.json`, Biome and Vitest config, `pnpm check` (format,
-  lint, `tsc --noEmit`, tests), a GitHub Actions workflow running it. `AGENTS.md`, a `CLAUDE.md`
-  that only points to it, and `docs/ways-of-working/` adapted from the personal-brain notes:
-  `writing.md` (from `writing-in-a-repo.md`), `software-design.md`, `testing.md`, `typescript.md`,
-  `reviewing.md`, `planning-and-delivery.md`, `github-actions.md`, `observability.md`.
+  lint, `tsc --noEmit`, tests), a GitHub Actions workflow running it. `AGENTS.md` (what the
+  project is, the check command, each doc and when to read it) and a `CLAUDE.md` that only points
+  to it.
 - **Done when:** `pnpm check` passes locally and in CI on a trivial test.
 
 ### 2. Pass-through proxy (riskiest, so early)
@@ -97,7 +96,7 @@ email server.
 
 | Piece | State | PR |
 |---|---|---|
-| 1. Tooling and ways of working | not started | |
+| 1. Tooling | not started | |
 | 2. Pass-through proxy | not started | |
 | 3. Core | not started | |
 | 4. Policy configuration | not started | |
