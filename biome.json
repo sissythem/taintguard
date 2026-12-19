@@ -54,8 +54,8 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@modelcontextprotocol/*", "@anthropic-ai/*", "node:*"],
-                    "message": "src/core/ must stay free of MCP, model and Node code so runtime mode can reuse it."
+                    "group": ["**", "!./**", "./**/..", "./**/../**", "**/*%*", "**/*%*/**"],
+                    "message": "src/core/ imports only its own modules: no package (MCP or model SDK, zod, YAML) and no Node module, so runtime mode can reuse it as plain TypeScript."
                   }
                 ]
               }
