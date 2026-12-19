@@ -30,6 +30,9 @@ these, so review them by hand:
   quarterly.
 - The `rhysd/actionlint` image tag and digest in `.github/workflows/ci.yml`: at least quarterly.
 
+Dependabot does bump `zod`, but keep it at the version the MCP SDK packages depend on, so the
+lockfile holds one copy: hold a `zod` bump until the SDK moves to it.
+
 ## Project rules
 
 Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
