@@ -7,6 +7,7 @@ import {
   type CheckedPolicy,
   checkPolicyAgainstTools,
   RefusedToolListError,
+  UnsafeArgumentNamesError,
   UnsafeToolNamesError,
 } from "../../src/policy/tool-check.ts";
 import { problemsOf } from "../support/policy-problems.ts";
@@ -84,6 +85,37 @@ describe("checkPolicyAgainstTools", () => {
       );
     },
   );
+
+  it.each([
+    { name: "t\u03bf", look: "a Greek omicron" },
+    { name: "to\u200b", look: "a zero-width space" },
+    { name: "t o", look: "a space" },
+    { name: "", look: "nothing" },
+  ])("refuses a sink tool that declares an argument written with $look", ({ name }) => {
+    const tools = [
+      {
+        name: "send_email",
+        inputSchema: {
+          type: "object" as const,
+          properties: { to: { type: "string" }, [name]: { type: "string" } },
+        },
+      },
+      ...emailServerTools.filter((tool) => tool.name !== "send_email"),
+    ];
+
+    expect(() => checkPolicyAgainstTools(policy, tools, file)).toThrow(
+      new UnsafeArgumentNamesError("send_email", [name]),
+    );
+  });
+
+  it("accepts an argument outside the recommended characters on a tool with no sink", () => {
+    const tools = [
+      ...emailServerTools,
+      { name: "search", inputSchema: { type: "object" as const, properties: { "t\u03bf": {} } } },
+    ];
+
+    expect(checkPolicyAgainstTools(policy, tools, file).policy).toEqual(policy);
+  });
 
   it("accepts arguments equal ignoring case on a tool with no sink", () => {
     const tools = [

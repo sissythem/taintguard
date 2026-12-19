@@ -104,6 +104,27 @@ export class AmbiguousArgumentsError extends RefusedToolListError {
 }
 
 /**
+ * A tool with a sink declares an argument whose name uses characters outside the set the MCP
+ * specification recommends for tool names, such as `tο` with a Greek `ο` beside `to`. The
+ * specification sets no rule for argument names, so the proxy holds a sink tool's arguments to
+ * the tool-name rule: otherwise a look-alike is declared, so not blocked as undeclared, yet is no
+ * sink.
+ */
+export class UnsafeArgumentNamesError extends RefusedToolListError {
+  readonly tool: string;
+  readonly argumentNames: readonly string[];
+
+  constructor(tool: string, argumentNames: readonly string[]) {
+    super(
+      `The upstream server's tool ${JSON.stringify(tool)}, which has a sink, declares arguments whose names are not 1 to ${toolNameLengthLimit} of the characters A-Z, a-z, 0-9, "_", "-" and ".": ${listUpstreamNames(argumentNames)}. Such a name can look like the sink's argument.`,
+    );
+    this.name = "UnsafeArgumentNamesError";
+    this.tool = tool;
+    this.argumentNames = argumentNames;
+  }
+}
+
+/**
  * The upstream lists a tool whose name uses characters outside the set the MCP specification
  * recommends, or is empty or too long. Such a name can look like another one: `send_email` with a
  * zero-width space or a Cyrillic `е` is a different tool, with no sink.
@@ -129,8 +150,9 @@ export class UnsafeToolNamesError extends RefusedToolListError {
  * the tool list itself with a `RefusedToolListError`: an `UnsafeToolNamesError` for a name outside
  * the recommended characters, or an `AmbiguousToolsError` for two names equal ignoring case. So a
  * checked policy also means no tool beside a policy's tools can pass for one of them. Once the
- * policy's names are known to exist, it refuses a sink tool that declares two arguments equal
- * ignoring case, with an `AmbiguousArgumentsError`.
+ * policy's names are known to exist, it refuses a sink tool that declares an argument outside the
+ * same characters, with an `UnsafeArgumentNamesError`, or two arguments equal ignoring case, with
+ * an `AmbiguousArgumentsError`.
  */
 export function checkPolicyAgainstTools(
   policy: Policy,
@@ -173,7 +195,8 @@ function rejectLookAlikeNames(tools: readonly Tool[]): void {
 }
 
 /**
- * Refuses a tool with a sink whose declared arguments include two names equal ignoring case. Only
+ * Refuses a tool with a sink whose declared arguments include a name outside the recommended
+ * characters, then two names equal ignoring case, as `rejectLookAlikeNames` does for tools. Only
  * sink tools are checked: on a tool with no sink, no argument is guarded, so a twin hides nothing.
  */
 function rejectLookAlikeSinkArguments(
@@ -182,6 +205,10 @@ function rejectLookAlikeSinkArguments(
 ): void {
   for (const tool of new Set(sinks.map((sink) => sink.tool))) {
     const names = [...(argumentsByTool.get(tool) ?? [])];
+    const unsafe = names.filter((name) => !safeToolName.test(name));
+    if (unsafe.length > 0) {
+      throw new UnsafeArgumentNamesError(tool, unsafe);
+    }
     const twins = [...Map.groupBy(names, (name) => name.toLowerCase()).values()].filter(
       (group) => group.length > 1,
     );

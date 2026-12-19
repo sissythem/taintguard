@@ -544,3 +544,18 @@ alone, from "tool and argument names are checked against a tool list passed in a
 **Why:** a brand on the policy alone proved it had been checked against some tool list, not the
 one the interceptor serves. Holding both in one value means they cannot be paired wrongly, and the
 declared argument names are worked out once, where they are checked.
+
+## 2026-12-19: a sink tool's argument names follow the tool-name rule
+
+**Chosen:** at start-up, a tool with a sink is refused when it declares an argument whose name is
+not 1 to 128 of the characters the specification recommends for tool names (`A-Z`, `a-z`, `0-9`,
+`_`, `-` and `.`). The check runs before the one for arguments equal ignoring case, so that one
+only compares ASCII. The proxy exits with code 3. Tools with no sink are not checked.
+
+**Why:** the case check alone let a sink tool declare `to` beside `tο`, written with a Greek `ο`.
+The second is declared, so it is not blocked as undeclared, yet no sink guards it, and a model
+could send the address there. Holding argument names to the tool-name characters closes this the
+same way it is closed for tools.
+
+**Rules out:** sink tools whose argument names use other characters. The specification sets no
+rule for argument names, so such a server is valid but cannot have a sink behind the proxy.

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +131,21 @@ describe("the proxy at start-up", () => {
     expect(proxy.stdoutLines).toEqual([]);
   });
 
+  it("refuses a sink tool that declares an argument looking like the sink's, with a Greek letter", async () => {
+    const proxy = new ProxyProcess(
+      proxyArgs({ upstreamOptions: ["--declare-argument", "t\u03bf"] }),
+    );
+
+    const exit = await proxy.exited();
+
+    expect(exit.code).toBe(3);
+    expect(exit.stderr).toContain(
+      `"send_message", which has a sink, declares arguments whose names are not 1 to 128 of the characters`,
+    );
+    expect(exit.stderr).toContain(JSON.stringify("t\u03bf"));
+    expect(proxy.stdoutLines).toEqual([]);
+  });
+
   it.each([
     { answer: "error", message: "The mock cannot list its tools." },
     { answer: "unsupported", message: "it does not declare the tools capability" },
@@ -204,6 +220,21 @@ describe("the proxy at start-up", () => {
 
       expect(listed.tools.map((tool) => tool.name)).not.toContain("late_tool");
       expect(result.isError).toBe(true);
+    },
+  );
+
+  // `/dev/full` opens but fails every write, so the log's first line, written at start-up, fails.
+  // Linux has it, and CI runs there; macOS does not.
+  it.runIf(existsSync("/dev/full"))(
+    "stops with exit code 1 and one message when the decision log cannot be written at start-up",
+    async () => {
+      const proxy = new ProxyProcess(proxyArgs({ decisionLog: "/dev/full" }));
+
+      const exit = await proxy.exited();
+
+      expect(exit.code).toBe(1);
+      expect(exit.stderr.split("Could not write the decision log.")).toHaveLength(2);
+      expect(proxy.stdoutLines).toEqual([]);
     },
   );
 
