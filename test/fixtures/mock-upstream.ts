@@ -1,10 +1,12 @@
-// A small stdio MCP server that stands in for a real upstream in the proxy tests. Its tools cover
-// what a pass-through must keep intact: plain text, a tool error, structured output with an
-// output schema and annotations, and a tool list split over pages.
+// A small stdio MCP server that stands in for a real upstream in the proxy tests. It covers what a
+// pass-through must keep intact: plain text, a tool error, structured output with an output
+// schema and annotations, a protocol error for an unknown tool, a tool list split over pages, and
+// a line on stderr that must not reach the host's stdout.
 
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
-import { Server } from "@modelcontextprotocol/server";
+import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { mockUpstreamStartupLine } from "./mock-upstream-log.ts";
 
 const tools: readonly Tool[] = [
   {
@@ -47,6 +49,8 @@ const tools: readonly Tool[] = [
 // Small pages, so a client only sees every tool if the proxy forwards the cursor.
 const pageSize = 2;
 
+process.stderr.write(`${mockUpstreamStartupLine}\n`);
+
 serveStdio(() => {
   const server = new Server(
     { name: "mock-upstream", version: "1.0.0" },
@@ -83,6 +87,6 @@ function callTool(name: string, args: Record<string, unknown>): CallToolResult {
       process.exit(1);
       break;
     default:
-      return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${name}`);
   }
 }

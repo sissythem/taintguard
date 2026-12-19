@@ -1,8 +1,9 @@
 import type { ClientOptions } from "@modelcontextprotocol/client";
-import { Client, SERVER_INFO_META_KEY } from "@modelcontextprotocol/client";
+import { Client, ProtocolError, SERVER_INFO_META_KEY } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { proxyIdentity } from "../../src/proxy/identity.ts";
+import { mockUpstreamStartupLine } from "../fixtures/mock-upstream-log.ts";
 import {
   mockUpstream,
   ProxyProcess,
@@ -35,6 +36,15 @@ describe.each(eras)("the proxy, to a host on the $name protocol", ({ options }) 
     await Promise.all([direct.close(), proxied.close()]);
   });
 
+  it("returns the upstream's first page and cursor as they are", async () => {
+    const expected = await direct.request({ method: "tools/list" });
+
+    const page = await proxied.request({ method: "tools/list" });
+
+    expect(page).toEqual(asSentByTheProxy(expected));
+    expect(page.nextCursor).toBe("2");
+  });
+
   it("lists every upstream tool unchanged, across pages", async () => {
     const expected = await direct.listTools();
 
@@ -55,6 +65,16 @@ describe.each(eras)("the proxy, to a host on the $name protocol", ({ options }) 
 
     expect(result).toEqual(asSentByTheProxy(expected));
   });
+
+  it("passes on a protocol error from the upstream", async () => {
+    const call = { name: "no-such-tool", arguments: {} };
+    const expected = await rejectionOf(direct.callTool(call));
+
+    const error = await rejectionOf(proxied.callTool(call));
+
+    expect(error).toEqual(expected);
+    expect(error.code).toBe(-32602);
+  });
 });
 
 describe("the proxy process", () => {
@@ -65,8 +85,9 @@ describe("the proxy process", () => {
     await proxy.request(1, "tools/list");
     await proxy.request(2, "tools/call", { name: "echo", arguments: { message: "hi" } });
     proxy.closeStdin();
-    await proxy.exited();
+    const exit = await proxy.exited();
 
+    expect(exit.stderr).toContain(mockUpstreamStartupLine);
     expect(proxy.stdoutLines).toHaveLength(3);
     for (const line of proxy.stdoutLines) {
       expect(JSON.parse(line)).toMatchObject({ jsonrpc: "2.0" });
@@ -79,7 +100,7 @@ describe("the proxy process", () => {
 
     proxy.closeStdin();
 
-    expect(await proxy.exited()).toEqual({ code: 0, stderr: "" });
+    expect(await proxy.exited()).toEqual({ code: 0, stderr: `${mockUpstreamStartupLine}\n` });
   });
 
   it("exits with an error when the upstream server dies", async () => {
@@ -119,8 +140,26 @@ describe("the proxy process", () => {
 
 async function connect(options: ClientOptions, args: readonly string[]): Promise<Client> {
   const client = new Client({ name: "test-host", version: "1.0.0" }, options);
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [...args] }));
+  // The mock's start-up line on stderr would only clutter the test output here.
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [...args],
+    stderr: "ignore",
+  });
+  await client.connect(transport);
   return client;
+}
+
+async function rejectionOf(call: Promise<unknown>): Promise<{ code: unknown; message: unknown }> {
+  try {
+    await call;
+  } catch (error) {
+    if (error instanceof ProtocolError) {
+      return { code: error.code, message: error.message };
+    }
+    throw error;
+  }
+  throw new Error("Expected the call to fail with a protocol error.");
 }
 
 // On the 2026-07-28 protocol every result names the server that sent it, and through the proxy
