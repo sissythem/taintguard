@@ -186,6 +186,10 @@ These are documented in the README as well as here.
   declares two arguments equal ignoring case, and serves the list it checked at start-up. A tool the
   upstream adds or changes later is not offered, and the proxy does not relay `list_changed`, so a
   server whose tools change needs a restart.
+- **Argument names are compared only ignoring case.** A sink tool that declares `to` and a
+  look-alike such as `tο` (with a Greek `ο`) passes the start-up check, and `tο` is a declared
+  argument that is not a sink, so its value is not decided. Tool names are held to the
+  specification's characters; argument names have no such rule yet.
 
 ## Where it goes next
 
