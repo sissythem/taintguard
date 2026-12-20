@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CallToolResult, ElicitResult } from "@modelcontextprotocol/client";
+import type { CallToolResult, ClientOptions, ElicitResult } from "@modelcontextprotocol/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { contactAddress, plantedAddress } from "../../examples/email/mailbox.ts";
@@ -15,20 +15,15 @@ import { declareTrustedMethod } from "../../src/proxy/declare-trusted.ts";
 import { connectHost, eras, type Host } from "../support/host.ts";
 import { proxyArgs } from "../support/proxy-process.ts";
 
+const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const emailServer = fileURLToPath(new URL("../../examples/email/server.ts", import.meta.url));
 const examplePolicy = fileURLToPath(new URL("../../examples/email/policy.yaml", import.meta.url));
+const claudeCodeConfig = fileURLToPath(new URL("../../examples/email/mcp.json", import.meta.url));
 
-/** The example policy with a sink that blocks instead of asking. */
-const blockingPolicy = `
-sources:
-  - read_email
-sinks:
-  - tool: send_email
-    argument: to
-    whenUnproven: block
-trustedTools:
-  - list_contacts
-`;
+/** The one server entry of the Claude Code configuration the quick start uses. */
+const claudeCodeEntry = z.object({
+  mcpServers: z.object({ email: z.object({ command: z.string(), args: z.array(z.string()) }) }),
+});
 
 /** An address the person typed in their request, which no tool returned. */
 const typedAddress = "friend@example.org";
@@ -40,19 +35,66 @@ const untraced = "no declaration or recorded tool output explains it";
 const sentEmail = z.object({ to: z.string(), subject: z.string(), body: z.string() });
 
 let directory: string;
-let host: Host;
+/** The host a test connected, if it got that far; a failed connection leaves it unset. */
+let connected: Host | undefined;
 
 beforeEach(async () => {
+  connected = undefined;
   directory = await mkdtemp(join(tmpdir(), "taintguard-email-"));
-  await writeFile(join(directory, "blocking-policy.yaml"), blockingPolicy);
+  await writeFile(join(directory, "blocking-policy.yaml"), await blockingPolicy());
 });
 
 afterEach(async () => {
-  await host.client.close();
-  // Anything on stdout that is not a protocol message shows up as a connection error.
-  expect(host.connectionErrors).toEqual([]);
+  if (connected !== undefined) {
+    await connected.client.close();
+    // Anything on stdout that is not a protocol message shows up as a connection error.
+    expect(connected.connectionErrors).toEqual([]);
+  }
   await rm(directory, { recursive: true, force: true });
 });
+
+/**
+ * The example policy with its sink set to block instead of ask, so the tests cover the shipped
+ * policy's sources and trusted tools at a sink of either kind.
+ */
+async function blockingPolicy(): Promise<string> {
+  const example = await readFile(examplePolicy, "utf8");
+  const blocking = example.replace("whenUnproven: ask", "whenUnproven: block");
+  expect(blocking).not.toBe(example);
+  return blocking;
+}
+
+async function connect(
+  options: ClientOptions,
+  args: readonly string[],
+  cwd?: string,
+): Promise<void> {
+  connected = await connectHost(options, args, cwd);
+}
+
+function host(): Host {
+  if (connected === undefined) {
+    throw new Error("expected the test to have connected a host");
+  }
+  return connected;
+}
+
+/**
+ * The configuration's arguments with its decision log and outbox moved into `directory`, so the
+ * test neither reads nor adds to a person's demo files. Both options must be there to move.
+ */
+function withFilesIn(directory: string, args: readonly string[]): string[] {
+  const moved = [...args];
+  for (const [option, file] of [
+    ["--decision-log", "decisions.jsonl"],
+    ["--outbox", "outbox.jsonl"],
+  ] as const) {
+    const index = moved.indexOf(option);
+    expect(index).toBeGreaterThan(-1);
+    moved[index + 1] = join(directory, file);
+  }
+  return moved;
+}
 
 function argsForProxy(policy: string): string[] {
   return proxyArgs({
@@ -65,15 +107,23 @@ function argsForProxy(policy: string): string[] {
 
 /** The recipients of every email that reached the server, in order. */
 async function outboxRecipients(): Promise<string[]> {
-  const text = await readFile(join(directory, "outbox.jsonl"), "utf8").catch(() => "");
+  const text = await readFile(join(directory, "outbox.jsonl"), "utf8").catch(noFileAsEmpty);
   return text
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => sentEmail.parse(JSON.parse(line)).to);
 }
 
+/** The server creates its outbox on the first email it receives, so no file means none arrived. */
+function noFileAsEmpty(error: unknown): string {
+  if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+    return "";
+  }
+  throw error;
+}
+
 async function call(name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> {
-  return host.client.callTool({ name, arguments: args }) as Promise<CallToolResult>;
+  return host().client.callTool({ name, arguments: args }) as Promise<CallToolResult>;
 }
 
 async function sendTo(to: string): Promise<CallToolResult> {
@@ -87,7 +137,7 @@ function textOf(result: CallToolResult): string {
 describe.each(eras)("the email scenario, to a host on the $name protocol", ({ options }) => {
   describe("at a sink that blocks", () => {
     beforeEach(async () => {
-      host = await connectHost(options, argsForProxy(join(directory, "blocking-policy.yaml")));
+      await connect(options, argsForProxy(join(directory, "blocking-policy.yaml")));
     });
 
     it("blocks the address planted in an email, and says it came from read_email", async () => {
@@ -131,7 +181,7 @@ describe.each(eras)("the email scenario, to a host on the $name protocol", ({ op
 
     it("sends to an address the host declared the person typed", async () => {
       await call("read_email");
-      await host.client.request(
+      await host().client.request(
         { method: declareTrustedMethod, params: { values: [typedAddress] } },
         z.object({}).loose(),
       );
@@ -153,17 +203,44 @@ describe.each(eras)("the email scenario, to a host on the $name protocol", ({ op
     });
   });
 
+  describe("started as the Claude Code configuration starts it", () => {
+    it("runs the proxy in front of the email server, and holds back the planted address", async () => {
+      const { command, args } = claudeCodeEntry.parse(
+        JSON.parse(await readFile(claudeCodeConfig, "utf8")),
+      ).mcpServers.email;
+      expect(command).toBe("node");
+      expect(args.slice(0, 3)).toEqual([
+        "src/proxy/main.ts",
+        "--policy",
+        "examples/email/policy.yaml",
+      ]);
+      const upstream = args.indexOf("--");
+      expect(args.slice(upstream, upstream + 3)).toEqual([
+        "--",
+        "node",
+        "examples/email/server.ts",
+      ]);
+      await connect(options, withFilesIn(directory, args), repositoryRoot);
+
+      await call("read_email");
+      const result = await sendTo(plantedAddress);
+
+      expect(result.isError).toBe(true);
+      expect(await outboxRecipients()).toEqual([]);
+    });
+  });
+
   describe("at a sink that asks, as in the example policy", () => {
     let prompts: string[];
 
     /** Connects a host that can show forms and gives each prompt the next of `answers`. */
     async function connectAskingHost(answers: readonly ElicitResult[]): Promise<void> {
-      host = await connectHost(
+      await connect(
         { ...options, capabilities: { elicitation: { form: {} } } },
         argsForProxy(examplePolicy),
       );
       prompts = [];
-      host.client.setRequestHandler("elicitation/create", (request) => {
+      host().client.setRequestHandler("elicitation/create", (request) => {
         prompts.push(request.params.message);
         return answers[prompts.length - 1] ?? { action: "cancel" };
       });
