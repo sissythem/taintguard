@@ -872,3 +872,123 @@ person might read as part of it.
 
 **Known gaps:** a value wider than the host's window can still be cut by the host, and the proxy
 cannot know the width. See Known gaps in `design/overview.md`.
+
+## 2026-12-20: a runtime-mode plan is a flat list of steps, not code
+
+**Chosen:** the planner writes a plan as a list of at most 20 steps. A step either calls a tool
+or asks the reader for named fields (string, number, boolean or string list) from an earlier
+call's result. An argument is a literal or a reference to a read's field; a call's raw result
+feeds only a read. The plan names the fields shown to the person. Only tools whose arguments are
+all strings, numbers or booleans are offered to the planner, and `checkPlan` refuses a missing
+required argument or a field of the wrong type, so a plan that passes can be run as written.
+
+**Alternatives:**
+
+- _A restricted Python subset, as the CaMeL paper (Debenedetti et al., 2025) uses:_ its
+  interpreter walks Python's syntax tree node by node. In TypeScript that needs a Python parser and
+  an interpreter of our own, and every construct it supports is attack surface.
+- _A restricted JavaScript subset, parsed with a JavaScript parser:_ less to write, but JavaScript's
+  own semantics (property lookups, coercion) would have to be fenced off construct by construct.
+
+**Why:** the protection comes from the planner never reading untrusted text, not from the
+richness of the plan. A flat list keeps the interpreter small enough to review. Claude's
+structured outputs do not accept recursive schemas, and a flat list needs none, so the model's
+reply is constrained when it is written and parsed with zod when it arrives. With no branches,
+the side channel CaMeL closes with its strict mode (a branch on private data deciding whether a
+later call runs) has nothing to work on.
+
+**Rules out, for now:** loops ("for each email"), branches, templates, lists or objects built
+inside a plan, and tools that need them. A template joining trusted pieces could build a value
+nobody approved (`attacker` and `example.com`, both in a request, joined into an address), so it
+comes back only with a check on the whole value it builds.
+
+## 2026-12-20: in runtime mode, labels travel with values
+
+**Chosen:** the interpreter holds every value together with its label, and the core decides a call
+on arguments that carry their labels. The proxy builds those labelled arguments from its
+`ProvenanceStore`, so it decides exactly as before.
+
+**Why:** the proxy cannot see where a value came from, so it looks the value up. The interpreter
+knows, because it built every value from the request, a tool result or the reader. Deciding on a
+lookup by value, such as a `labelOf(value)` call, would let a trusted copy of a string stand in for
+an untrusted one with the same text.
+
+## 2026-12-20: a plan's literal is trusted only when the person's request contains it
+
+**Chosen:** a literal the planner writes is labelled trusted, with a new `request` reason, when it
+is not blank and the person's request contains the whole literal exactly. Any other literal is
+untrusted with an unknown origin, so at a sink it is asked about or blocked. Since a plan builds no
+values from parts (no templates), the literal is the whole value that reaches the sink.
+
+**Alternatives:**
+
+- _Trust every literal, as written by a model that read no untrusted text:_ no injection can
+  reach it, but a planner that invents a recipient would send to it unasked.
+- _Trust nothing the planner writes:_ every sink would ask, even for the address the person typed.
+
+**Why:** the model proposes and code decides. The person typed the request, so a value inside it
+is theirs.
+
+**Known gaps:** the whole request is trusted, as the person is. "Do not write to x@example.org"
+makes that address trusted if the planner puts it in a call, and untrusted text pasted into a
+request is trusted. Containment is also loose: a one-letter literal is inside most requests.
+Sinks hold addresses and URLs, which a request rarely holds by accident. A stricter form, such as
+values the person marks on the command line, can come later if these bite.
+
+## 2026-12-20: in runtime mode, a trusted tool's result is trusted only when its whole call was
+
+**Chosen:** the result of a call to a tool in `trustedTools` is labelled with the call's trust
+reason combined with the labels of every argument the call carried. One untrusted argument makes
+the result untrusted, with that argument's origins.
+
+**Why:** the proxy cannot follow data through a tool, so it skips output strings that repeat the
+call's arguments, and a tool that changes its input first still launders it (see Known gaps in
+`design/overview.md`). The interpreter knows the labels of the arguments, so it can follow the
+data through any tool, whatever it does to it.
+
+**Rules out:** trusting part of a result. A trusted tool called with an untrusted argument gives a
+wholly untrusted result.
+
+Trusted inputs are needed but not enough: `trustedTools` must still list only tools whose output
+the person vouches for. `read_email` called with a trusted message id returns an attacker's text.
+
+## 2026-12-20: no re-planning once a run has started
+
+**Chosen:** when `checkPlan` refuses a plan, the planner is asked again with the reasons, up to 3
+times. Once the first step runs, any failure (a block, a refused approval, a tool error, a reader
+without enough information) ends the run with a reason for the person.
+
+**Why:** a refused plan's reasons name only tools and steps, which are trusted. A failure after a
+step has run can depend on untrusted data, and CaMeL redacts such errors before its planner sees
+them. Ending the run is simpler and leaks less.
+
+**Rules out, for now:** a plan that recovers from a failed step.
+
+## 2026-12-20: runtime mode calls Claude with structured outputs
+
+**Chosen:** the planner and the reader call the Claude Messages API through `@anthropic-ai/sdk`,
+with `claude-opus-5-5` by default and a `--model` flag to change it. Both use
+`client.messages.parse` with `output_config.format` set by the SDK's `zodOutputFormat` from our zod
+schema, so the reply is constrained as it is written and parsed with zod when it arrives. A reply
+that stops for a refusal or `max_tokens`, or does not parse, is an error.
+
+**Why:** a model's reply is untrusted input, so it is parsed at the boundary like the policy file
+and MCP messages. Claude Opus 5.5 rejects forced `tool_choice`, so a tool call cannot be used to
+force JSON. The SDK takes zod 3.25 or 4 as a peer dependency, so the lockfile keeps one copy of
+zod. The SDK removes constraints that structured outputs do not accept (such as `minLength`) from
+the schema it sends and checks them on the reply.
+
+**Rules out:** recursive schemas, which structured outputs do not accept (see "a runtime-mode plan
+is a flat list of steps" above).
+
+## 2026-12-20: runtime mode lives in `src/runtime/` and asks on the terminal
+
+**Chosen:** runtime mode is a command, `node src/runtime/main.ts`, in `src/runtime/`. It reuses the
+proxy's upstream client, tool list, tool catalogue and decision log by importing them. An `ask`
+decision shows the core's approval prompt on the terminal and reads a yes or no there; when stdin
+is not a terminal, the call is blocked. Values shown on the terminal, in prompts and results, go
+through `showText`, so an untrusted value cannot hide characters or move the cursor.
+
+**Why:** the loop runs in one process, with no client between taintguard and the person, so the
+proxy's pending approvals, ids and binding are not needed. The shared modules stay where they are
+until a second change makes moving them worth it.
