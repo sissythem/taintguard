@@ -18,6 +18,9 @@ Run it before every commit. CI runs it too, and the `CI success` job fails if it
   approach, and add a dated entry at the bottom when you take a new decision.
 - `plans/2026-12-19-first-slice.md`: the pieces of the current build, in order, with what "done"
   means for each. Read it before starting a piece.
+- `docs/`: the reference for people running taintguard: the command line, the policy file,
+  approvals and the decision log. Change it in the same pull request as the behaviour it
+  describes.
 
 ## Upkeep
 

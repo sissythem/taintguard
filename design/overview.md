@@ -73,7 +73,7 @@ trusted, which values are trusted everywhere, and which tools are sources, named
 say where a value came from. It lives outside the core, in `src/policy/`, because reading it needs
 a file, zod and a YAML parser; its sink entries are checked against the core's `Sink` type at
 compile time, so the two cannot drift. Unknown keys, contradictions and unknown tools or arguments
-fail at start. The format is in the README.
+fail at start. The format is in `docs/policy.md`.
 
 ## Proxy mode
 
@@ -152,7 +152,7 @@ the loop on its side would leave nothing to enforce.
 
 ## Known gaps
 
-These are documented in the README as well as here.
+The README lists them too, more briefly.
 
 - **Some tasks need untrusted data by their nature.** "Reply to whoever sent the latest email"
   takes the recipient from untrusted text, so it always needs approval. That is the intended
@@ -188,7 +188,8 @@ These are documented in the README as well as here.
   question and restarts on progress, so a late answer finds the question expired and the person
   is asked again.
 - **Proxy mode depends on the host** to declare trusted values. Without that it stays safe but
-  asks more often.
+  asks more often. Claude Code declares nothing, so behind it an address the person typed is
+  asked about.
 - **The policy names arguments a tool declares.** An argument a tool takes without declaring it
   in its input schema (`To` beside `to`, or any name its schema's `additionalProperties` allows)
   matches no sink. The proxy blocks any call to a sink tool that carries one, so a tool that
@@ -226,7 +227,9 @@ These are documented in the README as well as here.
 
 ## Where we are
 
-The proxy checks one upstream server's tools against a policy at start-up and decides every tool
-call, over stdio, for hosts on either protocol era. It allows proven-trusted values, asks the
-person through form elicitation when the policy says to, blocks the rest with a reason, and logs
-each decision. What comes next is in `plans/2026-12-19-first-slice.md`.
+The first slice is built. The proxy checks one upstream server's tools against a policy at
+start-up and decides every tool call, over stdio, for hosts on either protocol era. It allows
+proven-trusted values, asks the person through form elicitation when the policy says to, blocks
+the rest with a reason, and logs each decision. The README's quick start runs it under Claude Code
+in front of an invented email server (`examples/email/`), and the scenario tests run the same
+story. Runtime mode is next, in its own plan.

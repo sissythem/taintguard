@@ -763,3 +763,21 @@ docs describe as calling a tool on a configured server. The proxy would have to 
 a tool, and the model can call any listed tool, so an injected email could declare the attacker's
 address. The hook also passes the whole prompt, not the values in it. Neither is safe without a new
 design, which this slice does not add.
+
+## 2026-12-20: the README shows the project; the reference lives in `docs/`
+
+**Chosen:** the README is a short tour: what taintguard is and why, how it works, what a real run
+looks like, a quick start in front of the example email server, the known gaps, the layout and
+how to develop it. The reference it held moves to `docs/`, unchanged in substance:
+`docs/running.md` (the command line, output streams, exit codes and blocked calls),
+`docs/policy.md`, `docs/approvals.md` (with its known gaps and declarations) and
+`docs/decision-log.md`. The README's known gaps are a shorter copy of those in
+`design/overview.md`, which stays the full list.
+
+**Why:** a reader deciding whether taintguard is worth a look needs the idea, a run and a way to
+try it in a few minutes; a person running it needs every option and edge case. One page served
+the second reader and lost the first. "Design docs live in `design/`" above kept `docs/` for
+documentation of the project for its users, which is what this is. The examples in "What a run
+looks like" are copied from a `claude -p` run and the scenario tests, not written by hand.
+
+**Rules out:** a docs site for now, and design notes in `docs/`.

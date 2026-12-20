@@ -27,11 +27,13 @@ publishing to npm.
 
 ## What exists today
 
-Pieces 1 to 5b: the tooling, the core in `src/core/`, the policy file's parser and tool check in
+Pieces 1 to 6: the tooling, the core in `src/core/`, the policy file's parser and tool check in
 `src/policy/`, and the proxy in `src/proxy/`, which checks the policy against the upstream's tool
 list at start-up, decides each call, asks the person through form elicitation when a sink says
 `ask`, takes `taintguard/declare_trusted` and writes the decision log. Its tests run on both
-protocol eras. Accept and decline in an interactive Claude Code session are not checked yet.
+protocol eras. An invented email server in `examples/email/` runs the scenario tests and the
+README's quick start under Claude Code, and the user reference is in `docs/`. Accept and decline
+in an interactive Claude Code session are not checked yet.
 
 ## Decisions taken
 
@@ -151,12 +153,12 @@ email server.
 
 ## Current state
 
-| Piece                            | State       | PR  |
-| -------------------------------- | ----------- | --- |
-| 1. Tooling                       | done        | #4  |
-| 2. Pass-through proxy            | done        | #7  |
-| 3. Core                          | done        | #8  |
-| 4. Policy configuration          | done        | #9  |
-| 5a. Interceptor and decision log | done        | #10 |
-| 5b. Approvals                    | in review   | #11 |
-| 6. Scenario, README and demo     | not started |     |
+| Piece                            | State     | PR  |
+| -------------------------------- | --------- | --- |
+| 1. Tooling                       | done      | #4  |
+| 2. Pass-through proxy            | done      | #7  |
+| 3. Core                          | done      | #8  |
+| 4. Policy configuration          | done      | #9  |
+| 5a. Interceptor and decision log | done      | #10 |
+| 5b. Approvals                    | done      | #11 |
+| 6. Scenario, README and demo     | in review | #12 |
