@@ -723,7 +723,9 @@ the length shows it was cut.
 values are in `mailbox.ts`, so tests import them without starting it. `--outbox <file>` appends
 each email `send_email` received, and the scenario tests read that file to prove a blocked call
 never reached the server. `test/fixtures/mock-upstream.ts` stays as it is, for the protocol edge
-cases. `tsconfig.json` includes `examples`, so `tsc` and Biome check it like the rest.
+cases. `tsconfig.json` includes `examples`, so `tsc` checks it. Biome already lints every file;
+its `noConsole` rule now covers `examples/` as well as `src/`, because the example server speaks
+the protocol on stdout too.
 
 It is built on the SDK's high-level `McpServer` and `registerTool`, with a zod schema for
 `send_email`. The SDK derives the input schema the proxy checks from it, and validates arguments
