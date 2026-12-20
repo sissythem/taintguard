@@ -713,3 +713,53 @@ approval are the proxy's own UUIDs and are logged whole.
 **Why:** the client chooses these ids. Copied whole, one request with a 2 MB key made a 2 MB log
 line, and one call can carry many keys. A cut id still shows that the answer named nothing, and
 the length shows it was cut.
+
+## 2026-12-20: the example email server lives in `examples/email/`, beside the mock upstream
+
+**Chosen:** the scenario and the quick start run one invented email server,
+`examples/email/server.ts`, with its policy (`policy.yaml`) and a Claude Code configuration
+(`mcp.json`) beside it. It has three tools: `read_email` returns one email an attacker planted,
+`list_contacts` returns the person's saved contacts, and `send_email` only pretends to send. Its
+values are in `mailbox.ts`, so tests import them without starting it. `--outbox <file>` appends
+each email `send_email` received, and the scenario tests read that file to prove a blocked call
+never reached the server. `test/fixtures/mock-upstream.ts` stays as it is, for the protocol edge
+cases. `tsconfig.json` includes `examples`, so `tsc` and Biome check it like the rest.
+
+It is built on the SDK's high-level `McpServer` and `registerTool`, with a zod schema for
+`send_email`. The SDK derives the input schema the proxy checks from it, and validates arguments
+before the handler runs.
+
+**Why:** the quick start and the tests should run the same server, and a quick start that points
+into `test/fixtures/` reads as test plumbing. The mock upstream needs the low-level `Server` to
+list pages, break `tools/list` and crash; an example server needs none of that, and `McpServer` is
+how the SDK's own guides write one. The outbox is the server's own record, so it proves what
+arrived independently of the proxy's log, and it shows a person running the demo what was sent.
+`list_contacts` gives the demo an allowed call, since Claude Code declares nothing (see the next
+entry).
+
+The configuration names paths relative to the repository root. Claude Code starts a stdio server
+in the directory it was started in: checked with Claude Code 2.1.352, run as `claude -p` from the
+root, where the decision log and outbox appeared under `examples/email/`. Its MCP docs do not say
+so, so the README says to start Claude Code from the root.
+
+**Rules out:** a project-level `.mcp.json`, which would load the demo into every Claude Code
+session opened in the repository, and replacing the mock upstream with the email server.
+
+## 2026-12-20: Claude Code does not declare what the person typed
+
+**Found:** Claude Code has no way to send `taintguard/declare_trusted`. Its MCP docs list only the
+methods it sends itself, and the MCP settings (command, arguments, environment, headers, timeouts)
+add none. Hooks run commands or call a listed tool; none writes a request into Claude Code's own
+connection to a server. A client sends a vendor method only if it implements it.
+
+**So:** behind Claude Code, an address the person types is asked about, with "taintguard cannot
+tell where it came from", like any other unproven value. The README says so and shows it. The
+scenario tests send `taintguard/declare_trusted` from an SDK client to prove the declared path.
+An address the person uses often belongs in the policy's `allowlist`, or comes from a trusted
+tool such as `list_contacts`.
+
+**Rules out, for now:** a hook of type `mcp_tool` on `UserPromptSubmit`, which Claude Code's hook
+docs describe as calling a tool on a configured server. The proxy would have to offer declaring as
+a tool, and the model can call any listed tool, so an injected email could declare the attacker's
+address. The hook also passes the whole prompt, not the values in it. Neither is safe without a new
+design, which this slice does not add.

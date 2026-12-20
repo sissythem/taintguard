@@ -1,0 +1,21 @@
+# The policy for the example email server (server.ts beside this file).
+
+# Tools whose output is recorded, so a block or a prompt can say where a value came from.
+sources:
+  - read_email
+
+# Tool arguments that only proven-trusted values may reach. `ask` shows the person an approval
+# prompt; `block` would refuse the call outright.
+sinks:
+  - tool: send_email
+    argument: to
+    whenUnproven: ask
+
+# Tools whose output is trusted. list_contacts is trusted because no tool here can add or edit a
+# contact; a tool that could would have to be a sink itself.
+trustedTools:
+  - list_contacts
+
+# Values trusted at every sink, such as your own address, would go here:
+# allowlist:
+#   - me@example.org

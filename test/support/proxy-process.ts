@@ -11,17 +11,19 @@ export const mockUpstreamPolicy = fileURLToPath(
   new URL("../fixtures/mock-upstream-policy.yaml", import.meta.url),
 );
 
-/** How a test starts the proxy in front of the mock upstream. Each part has a default. */
+/** How a test starts the proxy in front of an upstream server. Each part has a default. */
 export interface ProxyStart {
+  /** The upstream server's script, run with Node; the mock upstream when left out. */
+  readonly upstream?: string;
   /** The policy file; the mock upstream's own policy when left out. */
   readonly policy?: string;
   /** The decision log file; stderr when left out. */
   readonly decisionLog?: string;
-  /** Options for the mock upstream itself, such as `--add-tool`. */
+  /** Options for the upstream itself, such as the mock upstream's `--add-tool`. */
   readonly upstreamOptions?: readonly string[];
 }
 
-/** The arguments that start the proxy in front of the mock upstream. */
+/** The arguments that start the proxy in front of the upstream, the mock upstream by default. */
 export function proxyArgs(start: ProxyStart = {}): string[] {
   const logOption = start.decisionLog === undefined ? [] : ["--decision-log", start.decisionLog];
   return [
@@ -31,7 +33,7 @@ export function proxyArgs(start: ProxyStart = {}): string[] {
     ...logOption,
     "--",
     process.execPath,
-    mockUpstream,
+    start.upstream ?? mockUpstream,
     ...(start.upstreamOptions ?? []),
   ];
 }

@@ -4,3 +4,7 @@ coverage/
 .env
 *.log
 .DS_Store
+
+# The example email server's decision log and outbox (examples/email/).
+examples/email/decisions.jsonl
+examples/email/outbox.jsonl
