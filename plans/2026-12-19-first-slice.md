@@ -105,7 +105,8 @@ Each piece is one pull request that leaves `main` working.
   elicitation request; the SDK sends it as `elicitation/create` to clients on the 2025 protocol.
   Bind each approval to the exact call it was asked for. The SDK's own declarations say
   `requestState` round-trips through the client and must be treated as attacker-controlled, and
-  on the 2026-07-28 protocol a client can send `inputResponses` the server never asked for. So
+  a client can send `inputResponses` the server never asked for (on either protocol era: the SDK
+  reads them from any request's params). So
   pending approvals are kept in the proxy, bound to the exact tool and arguments, and used once;
   an answer to nothing pending is ignored. Block with `isError: true` when the client does not
   declare elicitation. The prompt shows the tool, the argument, each unproven value and where it

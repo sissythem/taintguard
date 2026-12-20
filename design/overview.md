@@ -99,11 +99,11 @@ each `tools/call` the interceptor asks the core for a decision on every sink arg
 2. **Ask** when it is not proven trusted and the policy allows approval. The proxy returns an
    `input_required` result holding one form elicitation that shows the tool, the argument, each
    unproven value and where it came from. The host asks the person and calls again with the
-   answer. Only an explicit yes forwards the call; anything else blocks it. The proxy keeps each
-   question it asked, bound to the exact tool and arguments, under an id no client can guess,
-   and lets one answer use it once. It decides the call afresh on every retry, so an answer only
-   settles a call that still needs approval. An approval covers that call alone: the value does
-   not become trusted.
+   answer. Only an explicit yes forwards the call; a refusal always blocks it. The proxy keeps
+   each question it asked, bound to the exact tool and arguments, under an id no client can
+   guess, and lets one answer use it once. It decides the call afresh on every retry, so a yes
+   only settles a call that still needs approval. An approval covers that call alone: the value
+   does not become trusted.
 3. **Block** otherwise, or when the client cannot show a form, the arguments are too deep to tie
    an approval to, or the prompt would be too long to show every value whole. The agent gets a tool
    result with `isError: true` and a reason, and the upstream tool is never called. A call to a
@@ -172,12 +172,21 @@ These are documented in the README as well as here.
   set to accept every elicitation, or one that fills the form itself, defeats the check. Claude
   Code under `claude -p` cancels every elicitation, which fails closed; its interactive prompt has
   not been checked.
-- **Look-alike letters are shown as they are.** A prompt escapes invisible and direction-changing
-  characters, but a Cyrillic `а` in place of a Latin `a` looks the same to the person. The value
-  is still untrusted and its origin is shown, but the person must read it.
-- **On the 2025 protocol the SDK owns the round trip.** If the host fails to answer the
-  `elicitation/create` the SDK sends, or the retries pass 8 rounds, the SDK's own error ends the
-  call, not the proxy's, and the question waits until it expires.
+- **The person approves more than they see.** The prompt shows only the unproven values, to stay
+  short, but the approval forwards every argument of the call, such as an email body. The prompt
+  and the form say the other arguments are not shown.
+- **Some look-alikes are shown as they are.** A prompt escapes invisible and direction-changing
+  characters, but letters from other scripts (a Cyrillic `а` for a Latin `a`), combining marks
+  (an "é" written as "e" plus an accent), the braille blank U+2800 and U+FFFC are shown as they
+  are, so two values can look the same. The approval is bound to the exact value, so it cannot be
+  used for the other, but the person must read what they approve.
+- **On the 2025 protocol the SDK owns the round trip.** If the host answers the SDK's
+  `elicitation/create` with an error or a malformed answer, or the retries pass 8 rounds, the
+  host gets the SDK's own error text, not the proxy's reason. The upstream is not called, but the
+  log ends at `outcome: "asked"` and the question waits until it expires. The SDK offers no hook
+  to see this. Its wait for an answer is also 10 minutes, but counts from when it sends the
+  question and restarts on progress, so a late answer finds the question expired and the person
+  is asked again.
 - **Proxy mode depends on the host** to declare trusted values. Without that it stays safe but
   asks more often.
 - **The policy names arguments a tool declares.** An argument a tool takes without declaring it
