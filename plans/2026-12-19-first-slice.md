@@ -27,10 +27,11 @@ publishing to npm.
 
 ## What exists today
 
-Pieces 1 to 5a: the tooling, the core in `src/core/`, the policy file's parser and tool check in
+Pieces 1 to 5b: the tooling, the core in `src/core/`, the policy file's parser and tool check in
 `src/policy/`, and the proxy in `src/proxy/`, which checks the policy against the upstream's tool
-list at start-up, decides each call, takes `taintguard/declare_trusted` and writes the decision
-log. Its tests run on both protocol eras. Approvals are not built: an `ask` is blocked.
+list at start-up, decides each call, asks the person through form elicitation when a sink says
+`ask`, takes `taintguard/declare_trusted` and writes the decision log. Its tests run on both
+protocol eras. Accept and decline in an interactive Claude Code session are not checked yet.
 
 ## Decisions taken
 
@@ -155,6 +156,6 @@ email server.
 | 2. Pass-through proxy            | done        | #7  |
 | 3. Core                          | done        | #8  |
 | 4. Policy configuration          | done        | #9  |
-| 5a. Interceptor and decision log | in review   | #10 |
-| 5b. Approvals                    | not started |     |
+| 5a. Interceptor and decision log | done        | #10 |
+| 5b. Approvals                    | in review   | #11 |
 | 6. Scenario, README and demo     | not started |     |

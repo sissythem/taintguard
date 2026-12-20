@@ -559,3 +559,123 @@ same way it is closed for tools.
 
 **Rules out:** sink tools whose argument names use other characters. The specification sets no
 rule for argument names, so such a server is valid but cannot have a sink behind the proxy.
+
+## 2026-12-20: an approval covers one call and trusts nothing
+
+**Chosen:** an accepted approval forwards the one call it was asked for. The approved value is not
+recorded as trusted, so the next call that carries it is asked about again. This settles what
+"approvals through MCP elicitation" above left open.
+
+**Why:** trusting an approved value would let one hurried yes open every later call with it, to
+any sink. One call per yes keeps the person's answer about what they saw.
+
+**Rules out:** "always allow this value" in the prompt. Values the person means to trust belong in
+the allowlist or a host declaration.
+
+## 2026-12-20: pending approvals live in the proxy, keyed by an id the proxy chooses
+
+**Chosen:** each question the proxy asks is kept in the proxy, under an id from
+`crypto.randomUUID()`, which is also the key of the elicitation in `inputRequests`. The store is
+in the core, with the clock and the id source passed in, so it stays pure and its tests choose the
+time and the ids. `requestState` is never read. This settles how "approvals return an
+`input_required` result" above binds an answer to its question.
+
+**Why:** on the 2026-07-28 protocol the client carries `inputResponses` and `requestState` back
+itself, so either can be forged. An id only the proxy knows, checked against what the proxy
+holds, is the one thing a client cannot make up.
+
+**Rules out:** signing state into `requestState`, which would need a key and still let a client
+replay it.
+
+## 2026-12-20: an approval is bound to the tool and its arguments in a canonical form
+
+**Chosen:** the binding is the tool name and the arguments written as JSON with every object's
+keys sorted, recursively, and numbers as parsed. An answer counts only for a call whose binding is
+equal. Arguments nested more than 100 levels deep, or holding a value JSON cannot carry, cannot
+be bound, and the call is blocked with `approvalProblem: "unbindable"`.
+
+**Why:** a call is the same call whatever order the host writes its keys in, but any change to a
+value, an extra argument or another tool must not inherit the approval. A depth limit keeps the
+binding from overflowing the stack on hostile input, as the sink check does.
+
+## 2026-12-20: each approval is used once, and claimed before anything is awaited
+
+**Chosen:** any answer that names a pending approval removes it at once, whatever the answer and
+whatever the call, before the proxy logs or awaits anything. An answer for another call blocks
+the call that carried it and uses that approval up. An answer that names nothing pending (never
+asked, already used, or expired) is ignored, and the person is asked afresh with a new id. If any
+answer a call carries refuses (no, decline, cancel, a wrong shape, or another call's approval),
+the call is blocked, even beside a yes.
+
+**Why:** two retries carrying the same yes could otherwise both pass the check before either
+removes it. Claiming synchronously means one wins and the other finds nothing. Using up an
+approval sent with the wrong call stops a client from probing with it and then using it as asked.
+Ignoring an unknown id, rather than blocking, means a stale or forged answer costs a new question,
+never a send.
+
+## 2026-12-20: the call is decided afresh on every retry
+
+**Chosen:** a retry that carries answers is decided against the store as it is then. `allow`
+forwards and `block` blocks, whatever the answers. Only when the decision is still `ask` does a
+valid yes for this exact call forward it. Every entry to the handler, retries included, gets its
+own call number; the `approval-answer` line links it to the call that was asked.
+
+**Why:** an answer is the person's view of one prompt, not a decision. If the store changed in
+between (a value is now declared, or the policy blocks it), the current decision is the right
+one.
+
+## 2026-12-20: at most 64 pending approvals, each for 10 minutes
+
+**Chosen:** the proxy holds at most 64 pending approvals. Adding one more drops the oldest, and the
+drop is logged as `approval-dropped` with reason `full`. Each expires 10 minutes after it was
+asked; expiry is noticed when an answer names it and when a new one is added, and logged with
+reason `expired`. No timers run. The SDK's `inputRequired` options are set to match:
+`roundTimeoutMs` 10 minutes, `maxRounds` 8 and the legacy shim on.
+
+**Why:** a client that asks without answering must not grow the proxy without end, and a yes
+given long after the question is no longer about what the person saw. Noticing expiry on use
+keeps the store pure and the process free of timers. Matching the SDK's round timeout means the
+2025 shim gives up when the proxy does.
+
+## 2026-12-20: the form asks for `approve: true`, and the answer is parsed strictly
+
+**Chosen:** the elicitation is a form with one required boolean, `approve`. The answer is parsed
+with zod: `accept` with exactly `{ approve: boolean }`, `decline` or `cancel`. `approve: false`
+blocks as "not approved". Any other shape, an extra field, or a response the SDK dropped as
+malformed blocks as `wrong-shape`.
+
+**Why:** an accept alone could come from a host that fills forms without showing them; asking for
+an explicit yes in the content makes that one step harder. A strict parse means nothing the
+proxy did not ask for can be read as approval.
+
+## 2026-12-20: the proxy checks the host can show a form, per request or per connection
+
+**Chosen:** before asking, the proxy reads the client's capabilities as the SDK does: on a
+connection that negotiated 2026-07-28 or later, from the request's
+`io.modelcontextprotocol/clientCapabilities` metadata; on an older one, from `initialize`.
+`elicitation.form`, or a bare `elicitation: {}`, counts as able to show a form. Otherwise the call
+is blocked with `approvalProblem: "host-cannot-ask"`, so the SDK never rejects it with `-32021`
+and the 2025 shim never fails it with its own text. The proxy reads the negotiated version with
+`getNegotiatedProtocolVersion()`, which the SDK marks deprecated but still uses itself.
+
+**Why:** "approvals return an `input_required` result" above found the SDK rejects the call as a
+protocol error when the capability is missing. Checking the same source the SDK checks keeps the
+proxy's answer and the SDK's in step, and a tool error tells the model why.
+
+## 2026-12-20: a prompt shows every value whole, with unclear characters escaped
+
+**Chosen:** the prompt names the tool, then one line per finding (the argument, the value and
+where it came from, from the same explanations as a block reason), then says it covers one call.
+Values are quoted as JSON, and any control, format, private-use, unassigned or default-ignorable
+character, any bidirectional control and any whitespace other than a space is shown as
+`\u{…}`. Values are never cut. A prompt over 2,000 characters is not shown, and the call is
+blocked with `approvalProblem: "prompt-too-long"`. Block reasons use the same escaping, and still
+cut a value at 80 characters.
+
+**Why:** the person must approve exactly what will be sent. A cut value hides its end, where an
+attacker would put the part that matters, and an invisible or reversing character can make one
+address look like another. Blocking a value too long to show is safer than asking about part of
+it.
+
+**Rules out:** spotting look-alike letters from other scripts, such as a Cyrillic `а`. They are
+shown as they are; see Known gaps in `design/overview.md`.

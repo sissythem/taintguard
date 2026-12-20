@@ -4,9 +4,9 @@ Data-flow control for AI agents: a proxy between an agent and its MCP tools that
 data, such as text from an email or a web page, from reaching sensitive tool arguments.
 
 **Status:** the proxy checks one MCP server's tool calls against a policy file. It allows a value
-at a sink only when it is proven trusted, blocks the rest with a reason, and logs each decision.
-Approvals are not built yet, so a call the policy says to ask about is blocked. See
-`design/overview.md` for the design and `plans/` for the build.
+at a sink only when it is proven trusted, asks the person when the policy says to, blocks the
+rest with a reason, and logs each decision. See `design/overview.md` for the design and `plans/`
+for the build.
 
 ## Development
 
@@ -66,6 +66,34 @@ taintguard blocked this call to "send_email": the argument "to" holds "attacker@
 A call is also blocked when the tool was not in the list checked at start-up, or when a tool with
 a sink is sent an argument its input schema does not declare.
 
+### Approvals
+
+When a sink says `ask`, the proxy asks the person instead of blocking. The host shows a form
+(MCP form elicitation) with the message and one yes-or-no field, "Approve this call":
+
+```text
+taintguard: a call to "send_email" needs your approval.
+- The argument "to" holds "attacker@example.com", which is not proven trusted; it appeared in the output of "read_email" (call 2).
+Approve only if you meant this call to be made with these values. It covers this one call.
+```
+
+- Only an accept with "Approve this call" set to yes sends the call. No, decline, cancel, or an
+  answer of any other shape blocks it, and the reason says which.
+- An approval covers that one call, with exactly those arguments. The value does not become
+  trusted, so the next call with it is asked about again. An answer cannot be used twice or for
+  another call: an answer for another call blocks, and uses that approval up.
+- A question waits at most 10 minutes. At most 64 wait at once; past that, the oldest is dropped.
+  An answer that comes too late, or names no waiting question, is ignored and the person is asked
+  afresh.
+- Values are shown whole, never cut short. Invisible and direction-changing characters, such as a
+  zero-width space or a right-to-left override, are shown as escapes like `\u{200b}`, so a value
+  cannot pass for another. A prompt that would be longer than 2,000 characters is not shown: the
+  call is blocked instead.
+- A host that cannot show a form gets a block that says so. On the 2026-07-28 protocol the proxy
+  reads this from each request; on the 2025 protocol, from the handshake.
+- The protection is only as good as the person's answers. A host set to approve everything, or a
+  person who approves without reading, lets the call through.
+
 ### Declaring what the person typed
 
 A value the person typed, such as the address in "email friend@example.org", is not in any tool
@@ -91,9 +119,19 @@ One JSON line per decision, each with `time` and `kind`:
 
 - `started`: the policy file and how many tools and allowlist values it covers;
 - `call`: the call number and tool, `allow`, `ask` or `block`, the `outcome` (`allowed`, written
-  just before the call is sent, or `blocked`), the reason the agent was told, and each value
-  checked with its label. The arguments are those the SDK parsed: a top-level `__proto__` key is
-  dropped before the proxy sees it;
+  just before the call is sent, `asked`, written before the person is asked, or `blocked`), the
+  reason the agent was told, and each value checked with its label. The arguments are those the
+  SDK parsed: a top-level `__proto__` key is dropped before the proxy sees it. A call that was
+  asked, or approved or refused by an answer, has `approval`: its `id` and the call it was `asked`
+  for. A call blocked before anyone was asked has `approvalProblem`: `host-cannot-ask`,
+  `unbindable` (arguments too deep to tie an approval to) or `prompt-too-long`;
+- `approval-answer`: an answer a call carried, before it is acted on: the `call` that carried it,
+  the `approval` id, the `answer` (`approved`, `not-approved`, `declined`, `cancelled` or
+  `wrong-shape`), and what the id `named`: `this-call`, `other-call`, `expired` or `unknown`, with
+  the call it was `asked` for when known. Each retry gets a new call number, so follow a call from
+  the ask to the send by its approval id;
+- `approval-dropped`: a question dropped unanswered, because 64 were waiting (`full`) or it was
+  older than 10 minutes (`expired`), with the call it was `asked` for;
 - `declaration`: the values the host declared;
 - `trusted-output`: how many strings a trusted tool's output added, and which it skipped because
   the call itself sent them. `problem` says why nothing was added, when the call's arguments were
@@ -101,8 +139,8 @@ One JSON line per decision, each with `time` and `kind`:
 - `dropped-output`: a source output dropped once the proxy holds 1,000,000 characters of them,
   oldest first. A single output larger than that is dropped at once.
 
-With `--decision-log`, a call is logged before it is sent, and values are logged before they are
-trusted. If a line cannot be written, the call is not sent or the values not trusted, and the
+With `--decision-log`, a call is logged before it is sent or asked about, and values are logged
+before they are trusted. If a line cannot be written, the call is not sent or the values not trusted, and the
 proxy exits with code 1.
 
 On stderr, the default, neither holds. Node may write to stderr after the fact when it is a pipe,
@@ -148,8 +186,7 @@ allowlist:
 
 A value reaches a sink when the host declared it from the person's request, it is on the
 allowlist, or a trusted tool returned it. Anything else is asked about or blocked, as the sink
-says. Until approvals are built, `ask` blocks too, and the reason says the call needs a person's
-approval.
+says (see "Approvals" above). When one call has both, `block` wins.
 
 A number or boolean at a sink is checked on its text: `12345` is allowed only when `"12345"` is
 trusted. Only `null` is not checked.
