@@ -1,0 +1,23 @@
+# The policy the proxy tests run with, for the invented tools of mock-upstream.ts.
+sources:
+  - read_inbox
+
+sinks:
+  - tool: send_message
+    argument: to
+    whenUnproven: block
+  - tool: send_message
+    argument: cc
+    whenUnproven: ask
+
+# `echo` repeats its input, which is exactly what a trusted tool should not do; it is here so the
+# tests can show that a repeated value is not trusted.
+trustedTools:
+  - list_contacts
+  - echo
+
+# "12345" stands for an account number the person uses, so the tests can show that a number at a
+# sink is trusted only through its text.
+allowlist:
+  - friend@example.org
+  - "12345"

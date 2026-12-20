@@ -107,12 +107,13 @@ describe("decideArgument", () => {
     });
   });
 
-  it("allows an object whose every key and string is trusted, naming each one's path", () => {
+  it("allows an object whose every key, string and number is trusted, naming each one's path", () => {
     const store = sessionAfterReadingThePlantedEmail();
+    store.recordTrusted("12345", { kind: "allowlist" });
 
     const decision = decideArgument(store, {
       sink: recipientBlocked,
-      value: { Friend: [typedAddress, 1, false] },
+      value: { Friend: [typedAddress, 12345, null] },
     });
 
     expect(decision).toMatchObject({
@@ -120,13 +121,13 @@ describe("decideArgument", () => {
       trusted: [
         { path: ["Friend"], part: "key", value: "Friend" },
         { path: ["Friend", 0], part: "value", value: typedAddress },
+        { path: ["Friend", 1], part: "value", value: "12345", scalar: "number" },
       ],
     });
   });
 
   it.each([
     { under: "a trusted value", value: { [plantedAddress]: typedAddress } },
-    { under: "a number", value: { [plantedAddress]: 1 } },
     { under: "null", value: { [plantedAddress]: null } },
   ])("blocks an address from the email used as an object key under $under", ({ value }) => {
     const store = sessionAfterReadingThePlantedEmail();
@@ -143,7 +144,7 @@ describe("decideArgument", () => {
 
   it("checks an own `__proto__` key that JSON parsing created", () => {
     const store = sessionAfterReadingThePlantedEmail();
-    const value: unknown = JSON.parse('{"__proto__": 1}');
+    const value: unknown = JSON.parse('{"__proto__": null}');
 
     const decision = decideArgument(store, { sink: recipientBlocked, value });
 
@@ -154,17 +155,58 @@ describe("decideArgument", () => {
   });
 
   it.each([
-    { kind: "a number", value: 42 },
-    { kind: "a boolean", value: true },
     { kind: "null", value: null },
     { kind: "an empty list", value: [] },
-    { kind: "a list of numbers", value: [1, 2] },
+    { kind: "an empty object", value: {} },
   ])("allows $kind, which carries no text", ({ value }) => {
     const store = sessionAfterReadingThePlantedEmail();
 
     const decision = decideArgument(store, { sink: recipientBlocked, value });
 
     expect(decision).toEqual({ kind: "allow", sink: recipientBlocked, trusted: [] });
+  });
+
+  it.each([
+    { kind: "a number", value: 12345, text: "12345", scalar: "number" },
+    { kind: "a boolean", value: true, text: "true", scalar: "boolean" },
+    { kind: "a negative fraction", value: -0.5, text: "-0.5", scalar: "number" },
+  ])("blocks $kind that is not proven trusted, as its JSON text", ({ value, text, scalar }) => {
+    const store = sessionAfterReadingThePlantedEmail();
+
+    const decision = decideArgument(store, { sink: recipientBlocked, value });
+
+    expect(decision).toMatchObject({
+      kind: "block",
+      unproven: [{ path: [], part: "value", value: text, scalar }],
+    });
+  });
+
+  it("allows a number whose text is trusted, written either way", () => {
+    const store = sessionAfterReadingThePlantedEmail();
+    store.recordTrusted("12345", {
+      kind: "trusted-tool",
+      call: { tool: "list_accounts", call: 1 },
+    });
+
+    const asNumber = decideArgument(store, { sink: recipientBlocked, value: 12345 });
+    const asString = decideArgument(store, { sink: recipientBlocked, value: "12345" });
+
+    expect(asNumber.kind).toBe("allow");
+    expect(asString.kind).toBe("allow");
+  });
+
+  it("asks about a list of numbers none of which is trusted", () => {
+    const store = sessionAfterReadingThePlantedEmail();
+
+    const decision = decideArgument(store, { sink: recipientAsked, value: [1, 2] });
+
+    expect(decision).toMatchObject({
+      kind: "ask",
+      unproven: [
+        { path: [0], value: "1", scalar: "number" },
+        { path: [1], value: "2", scalar: "number" },
+      ],
+    });
   });
 
   it("throws instead of deciding on a value that contains itself", () => {

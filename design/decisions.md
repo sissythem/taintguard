@@ -127,10 +127,10 @@ again declares `elicitation` with `form` and `url`. In front of the taintguard p
 2026-07-28 and lists and calls tools through it.
 
 **Not checked:** Claude Desktop, IDE hosts and other clients. Whether Claude Code acts on an
-`input_required` result is for piece 5 to test.
+`input_required` result is checked in "Claude Code answers an `input_required` result" below.
 
 **So:** the proxy must work on both eras, and the tests cover both. Claude Code declares
-elicitation on both eras; piece 5 tests whether it answers an `input_required` result.
+elicitation on both eras.
 
 To repeat the check, register a stdio server that appends each line it receives to a file, and run
 `claude -p "<prompt>" --mcp-config <file> --strict-mcp-config`.
@@ -333,5 +333,229 @@ a schema of our own for the tool list.
 
 **Known gaps:** the check runs once. A tool the upstream adds or renames later is not rechecked,
 and the proxy does not relay `list_changed` (see "the pass-through forwards tools" above). An
-argument that a tool accepts without naming it in `properties` cannot be a sink, and piece 5 must
-not let such an argument past a sink tool unchecked (see the plan's edge cases).
+argument that a tool accepts without naming it in `properties` cannot be a sink; piece 5a blocks
+it (see "an argument a sink tool does not declare blocks the call" below).
+
+## 2026-12-19: piece 5 is split into the interceptor (5a) and approvals (5b)
+
+**Chosen:** piece 5 becomes two pull requests. 5a wires the core and the policy into the proxy:
+start-up checks, the interceptor that allows or blocks each call, `taintguard/declare_trusted` and
+the decision log. 5b adds approvals through `input_required`. Until 5b lands, a call that would be
+asked about is blocked, with a reason saying it needs a person's approval.
+
+**Why:** piece 5 was the largest in the plan, and approvals carry their own risks: an approval
+must be bound to the exact call it was asked for, and the answer comes back through the client.
+Split, each pull request can be reviewed on its own. Blocking an `ask` until then is fail closed:
+nothing reaches a sink that 5a cannot prove trusted.
+
+**Rules out:** shipping 5a with `ask` treated as `allow`, which would let unproven values through
+until 5b.
+
+## 2026-12-19: the command line takes `--policy`, and exit codes say who must act
+
+**Chosen:** `node src/proxy/main.ts --policy <file> [--decision-log <file>] -- <server command>
+[arguments...]`. `--policy` is required. Options come before `--`, each with its value as the next
+argument. An unknown option, a repeated one, `--policy=<file>`, or an option with no value is a
+usage error. The exit codes are 1 when the proxy cannot start or keep running (the upstream fails
+or stops, or the decision log cannot be opened or written), 2 for a usage error, and 3 when the
+policy or the upstream's tool list is refused.
+
+**Why:** a proxy that ran without a policy would look protected and check nothing, so a missing
+policy is an error, not a default. Strict parsing means a typo such as `--decison-log` stops the
+proxy instead of being ignored. A separate code for a refused policy or tool list tells the person
+the fix is in their configuration or their server, not in how the proxy was started.
+
+**Rules out:** a default policy file, and Node's `parseArgs`, which accepts `--policy=<file>` and
+would need its own checks for repeats.
+
+## 2026-12-19: the proxy serves the tool list it checked at start-up
+
+**Chosen:** at start-up the proxy reads every page of the upstream's `tools/list`, merges them and
+checks the policy against the result. It then serves that list to the host as one page and
+decides every call against it: a call to a tool not in it is blocked. It reads at most 100 pages,
+and refuses a list that repeats a cursor. The list is checked once, and `list_changed` is not
+relayed. This replaces, for `tools/list`, the page-by-page forwarding in "the pass-through
+forwards tools" above; `tools/call` is still forwarded with `Client.request`.
+
+The check also refuses look-alike names. A name outside the characters the specification's "Tool
+Names" section recommends (`A-Z`, `a-z`, `0-9`, `_`, `-` and `.`, 1 to 128 of them) is refused,
+and so are two names that are equal ignoring case. So is a tool with a sink that declares two
+arguments equal ignoring case, such as `to` and `To`: the second is declared, so it is not
+blocked as undeclared, yet no sink guards it. The proxy exits with code 3.
+
+A call to a tool not in the checked list gets a tool result with `isError: true` and a reason,
+not the protocol error `-32602` the specification gives for an unknown tool. That matches every
+other block ("blocked calls return a tool error" above), so the model reads one kind of answer
+and can tell the person why; the tool may well exist upstream, it is only not allowed.
+
+**Why:** names are matched exactly, so `send_email` with a zero-width space, a Cyrillic `е` or as
+`Send_Email` would be another tool with no sink. Refusing them at start-up means the host is never
+offered a twin of a sink tool. Serving the checked list means the host only sees tools the policy
+was checked against, and a tool the upstream adds later can be neither listed nor called. A server
+that hands out cursors forever would otherwise hold the proxy at start-up without end.
+
+**Rules out:** relaying a changed tool list. A server whose tools change needs the proxy
+restarted. Servers whose tool names go outside the recommended characters cannot be used behind
+the proxy, and neither can a server that lists two names equal ignoring case, though the
+specification allows that, since it says names should be case-sensitive.
+
+## 2026-12-19: an argument a sink tool does not declare blocks the call
+
+**Chosen:** a call to a tool with a sink is blocked when it carries an argument that the tool's
+input schema does not name in `properties`. The block reason names the argument. A tool with no
+sink is not checked this way.
+
+**Why:** the policy can only name declared arguments, so an undeclared one (`To` beside `to`, or
+anything `additionalProperties` allows) would reach the tool unchecked. Treating it as unproven
+would still let a trusted value through under a name the person never reviewed; blocking is
+simpler to reason about, and a well-behaved host only sends declared arguments.
+
+**Rules out:** tools that expect undeclared arguments on a call that also has a sink.
+
+## 2026-12-19: what counts as a tool's output
+
+**Chosen:** for a source, the text recorded is every piece the model could read: text blocks, the
+text of embedded resources, the URI, name, title and description of resource links, and the keys
+and values of `structuredContent`. It is recorded even when the result is an error. For a trusted
+tool, the candidates are each text block and embedded text resource as a whole, the values inside
+any of them that parses as JSON, and the values of `structuredContent`. Values are strings, and
+numbers and booleans written as their JSON text; a string that is itself JSON is split again, up
+to 8 levels deep. A trusted tool's error result gives nothing.
+
+Then the echo guard. The call's own arguments are split the same way, keys included, and a
+candidate that appears anywhere inside one of those texts is not trusted; the log lists it.
+Matching inside a text, not only whole texts, errs towards trusting less: a short answer that
+happens to sit inside a long argument is not trusted. Arguments too deep to split mean nothing
+from the output is trusted, and the log line says why in `problem`. Blank candidates are dropped.
+
+**Why:** trust is an exact match on a whole value, so a trusted tool's output must be split into
+the values a model would copy, such as one address from a contact list. Source text only explains
+blocks, so taking more of it costs nothing in safety. An error result often repeats what it was
+sent, and the echo guard stops a trusted tool from turning the call's own unproven value into a
+trusted one.
+
+**Rules out:** trusting resource links and images, and keys of structured output.
+
+**Known gaps:** the echo guard only sees the call that produced the output. A trusted tool that
+transforms its input (changes its case, adds a prefix, encodes it) still launders it. So does
+stored data: if the agent can call an unguarded `add_contact` with an attacker's address, a
+trusted `list_contacts` returns it later as a trusted value. No code can tell which tools write to
+what a trusted tool reads, so `trustedTools` must list only tools whose output nothing the agent
+can call can write to, and every tool that can write there must be a sink.
+
+## 2026-12-19: the proxy keeps up to 1,000,000 characters of untrusted output
+
+**Chosen:** the provenance store's limit on untrusted output is 1,000,000 characters (about 2 MB).
+Older outputs are dropped beyond it, and each dropped output is logged with its call and size.
+
+**Why:** the store only explains blocks, so the limit bounds memory without weakening a decision.
+A million characters holds dozens of emails or pages, enough for a session's explanations.
+
+## 2026-12-19: `taintguard/declare_trusted` takes `{ values: string[] }`
+
+**Chosen:** the host sends `taintguard/declare_trusted` with params `{ "values": [...] }`: 1 to 100
+strings, each 1 to 4,096 UTF-16 code units long (an emoji counts as two) and not blank. Unknown keys
+are refused, and `_meta` is allowed because the SDK passes it on. Bad params get protocol error
+`-32602` and nothing is trusted. The answer is an empty result. Each request is logged before its
+values are trusted.
+
+**Why:** the values are the ones the person typed, such as an address in their request, so a few
+short strings are enough. Limits keep a buggy host from filling memory, and a blank value would be
+trusted at every sink. Refusing unknown keys turns a misspelt `value` into an error instead of a
+declaration of nothing.
+
+**Rules out:** declaring values for one sink only. A declared value is trusted at every sink, like
+an allowlist value.
+
+## 2026-12-19: the decision log is JSON lines, and a failed write stops the proxy
+
+**Chosen:** one JSON object per line, to stderr by default or appended to the file
+`--decision-log` names. Each line has `time` (ISO 8601) and `kind`: `started`, `call`,
+`declaration`, `dropped-output` or `trusted-output`. A `call` line has the call number and tool,
+the decision, its `outcome` (`allowed`, written just before the call is sent upstream, or
+`blocked`), the reason the model was told, and the findings, which hold each value checked with
+its label. The arguments shown are those the SDK parsed, so a top-level `__proto__` key, which its
+parse drops, never reaches the proxy or the log. A `trusted-output` line has `problem` when the
+call's arguments could not be split and nothing was trusted.
+
+A new log file is created with mode 0600; an existing one keeps its mode. The proxy refuses a log
+file that is its own stdout. A call is logged before it is sent, and a declaration or a trusted
+tool's output before its values are trusted. When a write to the file fails, the call is not sent
+or the values not trusted, and the proxy exits with code 1.
+
+On stderr these guarantees are weaker. Node may write to stderr asynchronously when it is a pipe,
+so a failed write is noticed only after the fact, by which time the call may have been sent; the
+proxy then exits with code 1. The lines also share stderr with the upstream server's own stderr,
+so a server that prints what it is sent could write lines that look like decisions, and a long
+line can interleave with the server's output. Wherever the log is relied on, use
+`--decision-log`.
+
+**Why:** the log is how a person checks what the proxy did, so a decision with no record is not
+acted on. stderr is the default so the proxy runs with nothing to set up, and lines there keep
+stdout for protocol messages. The log holds what the person typed and text from tool outputs, so
+a file is readable by its owner only.
+
+**Rules out:** log rotation and levels, and treating the stderr log as a record that cannot be
+forged.
+
+## 2026-12-19: Claude Code answers an `input_required` result
+
+**Found:** Claude Code 2.1.352, run as `claude -p` against a throwaway stdio server on
+`@modelcontextprotocol/server` 2.6.0 that recorded each line, acts on an `input_required` tool
+result. On 2026-07-28 it fulfils the embedded form elicitation and sends `tools/call` again, with
+the same `_meta` tool-use id and `inputResponses` keyed as the server asked. On 2025-11-25 (the
+server answered `server/discover` with `-32601`, so it fell back to `initialize`) it answers the
+`elicitation/create` the SDK's legacy shim sends, and the shim runs the handler again. In `-p` mode,
+with no person to ask, it answers every elicitation with `{"action":"cancel"}` within milliseconds
+on both eras: no prompt, no error and no hang.
+
+**Not checked:** the interactive prompt and the shape of an accept or decline (the interactive run
+stopped at the folder-trust dialog), and URL-mode elicitation.
+
+**So:** an approval that needs an accepted `approve: true` fails closed under `claude -p`, as it
+should. Piece 5b still has to test accept and decline in an interactive session.
+
+To repeat the check, register a stdio server that appends each line it receives to a file, and run
+`claude -p "<prompt>" --mcp-config <file> --strict-mcp-config --allowedTools <tool>`.
+
+## 2026-12-19: numbers and booleans at a sink are decided on their JSON text
+
+**Chosen:** a number or boolean inside a sink argument is decided like a string, on its JSON text:
+`to: 12345` is allowed only when the text `12345` is trusted (on the allowlist, declared by the
+host, or returned by a trusted tool, as a number or as a string). Otherwise it is unproven. Only
+`null` carries nothing and is allowed. In a decision and the log, such a leaf has `"scalar":
+"number"` or `"scalar": "boolean"` beside its text, and a block reason names it as "the number
+12345". A trusted tool's numbers and booleans become candidates as their text. This replaces "Rules
+out, for now: checking numbers" in "sink arguments are decided on each string inside them" above.
+
+**Why:** a number can be untrusted data as well as a string can: an account, a phone number or an
+amount copied from an email. Deciding on the text means one rule covers both, and a value trusted
+as text is trusted however the model writes it.
+
+**Rules out:** treating `12345` and `12345.0` as different values; both parse to the same number.
+
+## 2026-12-19: the check returns the policy with the tools it was checked against
+
+**Chosen:** `checkPolicyAgainstTools` returns one `CheckedPolicy` that holds the policy, the tool
+list it was checked against and each tool's declared argument names. Only the check makes one,
+and the interceptor takes nothing else. This replaces the `CheckedPolicy` brand on the policy
+alone, from "tool and argument names are checked against a tool list passed in as data" above.
+
+**Why:** a brand on the policy alone proved it had been checked against some tool list, not the
+one the interceptor serves. Holding both in one value means they cannot be paired wrongly, and the
+declared argument names are worked out once, where they are checked.
+
+## 2026-12-19: a sink tool's argument names follow the tool-name rule
+
+**Chosen:** at start-up, a tool with a sink is refused when it declares an argument whose name is
+not 1 to 128 of the characters the specification recommends for tool names (`A-Z`, `a-z`, `0-9`,
+`_`, `-` and `.`). The check runs before the one for arguments equal ignoring case, so that one
+only compares ASCII. The proxy exits with code 3. Tools with no sink are not checked.
+
+**Why:** the case check alone let a sink tool declare `to` beside `tο`, written with a Greek `ο`.
+The second is declared, so it is not blocked as undeclared, yet no sink guards it, and a model
+could send the address there. Holding argument names to the tool-name characters closes this the
+same way it is closed for tools.
+
+**Rules out:** sink tools whose argument names use other characters. The specification sets no
+rule for argument names, so such a server is valid but cannot have a sink behind the proxy.

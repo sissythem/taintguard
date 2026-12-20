@@ -7,6 +7,7 @@
 // (`whenUnprovn: ask`, `trustedTool:`) changes what is guarded. Each message says what to write
 // instead, since the person reading it is fixing the file.
 import { z } from "zod";
+import { isBlank } from "../core/blank.ts";
 import type { Sink } from "../core/decision.ts";
 import { isNonEmpty } from "../core/non-empty.ts";
 import { PolicyError, type Problem, problemsFrom } from "./policy-error.ts";
@@ -63,13 +64,10 @@ const sinkSchema = z.toZod<Sink>()(
   }).readonly(),
 );
 
-// Blank counts spaces and invisible characters such as the zero-width space, which `trim` keeps.
-const blankCharacters = /[\s\p{Default_Ignorable_Code_Point}]/gu;
-
 const allowlistValue = z
   .string({ error: (issue) => expected("text", issue.input) })
   .refine(
-    (value) => value.replace(blankCharacters, "") !== "",
+    (value) => !isBlank(value),
     "must not be blank, because a blank value would be trusted at every sink",
   );
 
