@@ -27,11 +27,14 @@ publishing to npm.
 
 ## What exists today
 
-Pieces 1 to 5b: the tooling, the core in `src/core/`, the policy file's parser and tool check in
+Pieces 1 to 6: the tooling, the core in `src/core/`, the policy file's parser and tool check in
 `src/policy/`, and the proxy in `src/proxy/`, which checks the policy against the upstream's tool
 list at start-up, decides each call, asks the person through form elicitation when a sink says
 `ask`, takes `taintguard/declare_trusted` and writes the decision log. Its tests run on both
-protocol eras. Accept and decline in an interactive Claude Code session are not checked yet.
+protocol eras. An invented email server in `examples/email/` runs the scenario tests and the
+README's quick start under Claude Code, and the user reference is in `docs/`. Accept, decline and
+cancel were checked in an interactive Claude Code session, and the approval prompt is laid out
+for a host that cuts long lines.
 
 ## Decisions taken
 
@@ -111,17 +114,17 @@ Each piece is one pull request that leaves `main` working.
   an answer to nothing pending is ignored. Block with `isError: true` when the client does not
   declare elicitation. The prompt shows the tool, the argument, each unproven value and where it
   came from. Claude Code answers an `input_required` result on both eras, and cancels every
-  elicitation under `claude -p` (see the decisions log); check accept and decline in an
-  interactive session.
+  elicitation under `claude -p`; in an interactive session only an accept with `approve: true`
+  sent the call (see the decisions log).
 - **Done when:** proxy-level tests show ask (accepted and declined) on both protocol eras, block
   without elicitation support, an approval that cannot be replayed or moved to another call, and a
   log line for each.
 
 ### 6. Scenario, README and demo
 
-- **Changes:** a mock email server with a planted email, the scenario tests, a README with a
-  quickstart from a clean clone, the Claude Code configuration to run it, and a "Known gaps"
-  section matching `design/overview.md`.
+- **Changes:** the example email server in `examples/email/` with a planted email, the scenario
+  tests, a README with a quickstart from a clean clone, the Claude Code configuration to run it,
+  and a "Known gaps" section matching `design/overview.md`.
 - **Done when:** the quickstart works from a fresh clone, and the scenario tests pass in CI.
 
 ## Edge cases and risks
@@ -131,7 +134,7 @@ Each piece is one pull request that leaves `main` working.
 - Approval prompts must show the tool, argument, value and its source, or people approve blindly.
 - Large tool outputs: cap the provenance store per session and log when the cap drops entries.
 - stdout carries the protocol: any stray `console.log` breaks it. Lint rule against `console` in
-  `src/`.
+  `src/` and `examples/`.
 - The SDK's in-memory pairing only covers 2025-era connections; test over stdio as well.
 - An argument a sink tool takes without declaring it (`To` beside `to`, or one its schema's
   `additionalProperties` allows) matches no sink. 5a blocks the call.
@@ -146,17 +149,17 @@ Each piece is one pull request that leaves `main` working.
 
 ## How we know it works
 
-`pnpm check` in CI, the scenario tests, and running the proxy under Claude Code against the mock
-email server.
+`pnpm check` in CI, the scenario tests, and running the proxy under Claude Code against the
+example email server in `examples/email/`.
 
 ## Current state
 
-| Piece                            | State       | PR  |
-| -------------------------------- | ----------- | --- |
-| 1. Tooling                       | done        | #4  |
-| 2. Pass-through proxy            | done        | #7  |
-| 3. Core                          | done        | #8  |
-| 4. Policy configuration          | done        | #9  |
-| 5a. Interceptor and decision log | done        | #10 |
-| 5b. Approvals                    | in review   | #11 |
-| 6. Scenario, README and demo     | not started |     |
+| Piece                            | State     | PR  |
+| -------------------------------- | --------- | --- |
+| 1. Tooling                       | done      | #4  |
+| 2. Pass-through proxy            | done      | #7  |
+| 3. Core                          | done      | #8  |
+| 4. Policy configuration          | done      | #9  |
+| 5a. Interceptor and decision log | done      | #10 |
+| 5b. Approvals                    | done      | #11 |
+| 6. Scenario, README and demo     | in review | #12 |

@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import type { Client, ClientOptions } from "@modelcontextprotocol/client";
 import { ProtocolError, SERVER_INFO_META_KEY } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -102,6 +104,15 @@ describe("the proxy process", () => {
     const exit = await proxy.exited();
     expect(exit.code).toBe(0);
     expect(exit.stderr).not.toContain("taintguard:");
+  });
+
+  it("exits cleanly when its stdin is an empty file rather than a pipe", async () => {
+    // `ignore` gives the process /dev/null, which ends at once and emits `end` but not `close`.
+    const proxy = spawn(process.execPath, proxyArgs(), { stdio: ["ignore", "ignore", "ignore"] });
+
+    const [code] = await once(proxy, "exit");
+
+    expect(code).toBe(0);
   });
 
   it("exits with an error when the upstream server dies", async () => {

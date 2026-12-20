@@ -20,8 +20,12 @@ export interface Host {
   readonly connectionErrors: Error[];
 }
 
-/** Starts `node <args>` and connects to it as a host. */
-export async function connectHost(options: ClientOptions, args: readonly string[]): Promise<Host> {
+/** Starts `node <args>`, in `cwd` when given, and connects to it as a host. */
+export async function connectHost(
+  options: ClientOptions,
+  args: readonly string[],
+  cwd?: string,
+): Promise<Host> {
   const client = new Client({ name: "test-host", version: "1.0.0" }, options);
   const connectionErrors: Error[] = [];
   client.onerror = (error) => connectionErrors.push(error);
@@ -30,6 +34,7 @@ export async function connectHost(options: ClientOptions, args: readonly string[
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [...args],
+    ...(cwd === undefined ? {} : { cwd }),
     stderr: "ignore",
   });
   await client.connect(transport);

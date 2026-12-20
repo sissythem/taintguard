@@ -39,7 +39,8 @@ const firstPerRequestRevision = "2026-07-28";
 
 /**
  * The form: one explicit yes or no. A form with nothing to fill in could be accepted by reflex.
- * The prompt shows only the values that need approval, so the form says the rest are not shown.
+ * The description is short, because a host may cut it at the edge of its window; the message
+ * above it already says the call's other arguments are not shown.
  */
 export const approvalForm: ElicitRequestFormParams["requestedSchema"] = {
   type: "object",
@@ -47,8 +48,7 @@ export const approvalForm: ElicitRequestFormParams["requestedSchema"] = {
     approve: {
       type: "boolean",
       title: "Approve this call",
-      description:
-        "Yes sends this one call with the values above. Its other arguments are not shown. No blocks it.",
+      description: "Yes sends this one call. No blocks it.",
     },
   },
   required: ["approve"],

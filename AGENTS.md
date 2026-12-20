@@ -18,6 +18,8 @@ Run it before every commit. CI runs it too, and the `CI success` job fails if it
   approach, and add a dated entry at the bottom when you take a new decision.
 - `plans/2026-12-19-first-slice.md`: the pieces of the current build, in order, with what "done"
   means for each. Read it before starting a piece.
+- `docs/`: the reference for people running taintguard: the command line, the policy file,
+  approvals and the decision log.
 
 ## Upkeep
 
@@ -45,8 +47,8 @@ Each rule names what enforces it: `tsc`, a Biome rule, CI, or review.
   `noExplicitAny`)
 - **A suppressed type error uses `@ts-expect-error`**, so the suppression fails once the error is
   gone (Biome `noTsIgnore`), **and says why** on the same line (review).
-- **No `console` in `src/`.** The proxy speaks the stdio protocol on stdout, so one stray
-  `console.log` corrupts the session. (Biome `noConsole`)
+- **No `console` in `src/` or `examples/`.** The proxy and the example server speak the stdio
+  protocol on stdout, so one stray `console.log` corrupts the session. (Biome `noConsole`)
 - **`src/core/` imports only its own modules**: no package (the MCP and model SDKs, zod, the YAML
   parser) and no Node module, **and uses no Node global** such as `process`, `Buffer`, `fetch` or
   the timers. Proxy mode and the later runtime mode share the core, so it stays plain TypeScript

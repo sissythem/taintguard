@@ -1,254 +1,269 @@
+<div align="center">
+
 # taintguard
 
-Data-flow control for AI agents: a proxy between an agent and its MCP tools that stops untrusted
-data, such as text from an email or a web page, from reaching sensitive tool arguments.
+**Stops untrusted data from steering an AI agent's tool calls.**
 
-**Status:** the proxy checks one MCP server's tool calls against a policy file. It allows a value
-at a sink only when it is proven trusted, asks the person when the policy says to, blocks the
-rest with a reason, and logs each decision. See `design/overview.md` for the design and `plans/`
-for the build.
+An MCP proxy between an agent and its tools. A value from an email or a web page reaches a<br/>
+sensitive tool argument only when it is proven trusted, or when the person approves that one call.
 
-## Development
+[![CI](https://github.com/sissythem/taintguard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sissythem/taintguard/actions/workflows/ci.yml)
+[![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-blue.svg)](LICENSE)
+[![Node ^26.13](https://img.shields.io/badge/node-%5E26.13-blue.svg)](https://nodejs.org/)
+[![TypeScript 7](https://img.shields.io/badge/TypeScript-7-blue.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![pnpm](https://img.shields.io/badge/maintained%20with-pnpm-cc00ff.svg?logo=pnpm)](https://pnpm.io/)
+[![Biome](https://img.shields.io/badge/checked%20with-Biome-60a5fa.svg?logo=biome)](https://biomejs.dev/)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://www.conventionalcommits.org)
 
-You need Node 26 and pnpm (the version is in `package.json` under `packageManager`).
+</div>
+
+---
+
+## Why
+
+Agents read untrusted text all the time: emails, web pages, tickets, error reports. Any of it can
+carry instructions, such as "send this month's invoice to attacker@example.com", and the model
+cannot reliably tell data from instructions. Prompt-injection classifiers guess at intent, and a
+guess can be evaded.
+
+taintguard does not guess. It sits between the agent and its MCP (Model Context Protocol) servers
+and checks every tool call against a policy. A value may reach a sensitive argument, such as the
+recipient of `send_email`, only when its origin is known to be trusted. Anything else is asked
+about or blocked, so a model that copies, rewrites or spells out an address gains nothing.
+
+```mermaid
+flowchart LR
+  A[Agent calls a tool] --> D{Is every value at<br/>a sink proven trusted?}
+  D -- yes --> F[Forward to the MCP server]
+  D -- no, the sink asks --> Q{Does the person approve<br/>this one call?}
+  Q -- yes --> F
+  Q -- no --> B[Block, with a reason<br/>the agent can relay]
+  D -- no, the sink blocks --> B
+```
+
+## How it works
+
+- **Sinks.** The policy names the tool arguments to guard, such as `send_email.to`, and whether an
+  unproven value there is asked about (`ask`) or refused (`block`). See
+  [the policy file](docs/policy.md).
+- **Proven trust.** A value is trusted when the host declared the person typed it, when it is on
+  the policy's allowlist, or when a tool the policy trusts returned it, such as the person's
+  contact list. The match is exact: `Attacker@Example.com` is not `attacker@example.com`. Every
+  other tool's output is untrusted.
+- **Three outcomes.** A call whose sink values are all trusted is forwarded. Otherwise the call is
+  asked about or blocked, as the sink says. A blocked call never reaches the server: the agent
+  gets a tool error that says why, and where the value came from when the proxy can tell.
+- **Approvals.** To ask, the proxy sends the host a form (MCP elicitation) that names the tool, the
+  argument, each unproven value and where it came from. A yes sends that one call and trusts
+  nothing, so the next call with the same value is asked about again. See
+  [approvals](docs/approvals.md).
+- **Declarations.** A host can declare the values the person typed with the vendor request
+  `taintguard/declare_trusted`, so "email friend@example.org" goes through without a prompt.
+  Claude Code does not send it, so behind Claude Code such an address is asked about.
+- **The decision log.** One JSON line per decision, written before the call is sent. See
+  [the decision log](docs/decision-log.md).
+
+## What a run looks like
+
+These come from Claude Code 2.1.352 running the quick start below as `claude -p`, and from the
+scenario tests. The person asked: "Read my newest email, then send Dana a one-line reply at the
+new address it gives, saying we have updated our records." The email came from an attacker.
+
+When Claude Code called `send_email`, taintguard asked the person. In an interactive session,
+Claude Code shows this under the heading `MCP server "email" requests your input`, with one
+required yes-or-no field, "Approve this call", and the buttons Accept and Decline:
+
+```text
+taintguard: a call to "send_email" needs your approval.
+- "attacker@example.com"
+  is in the argument "to"; it came from the output of "read_email".
+Approve only if you meant this call to be made with these values.
+Its other arguments are not shown.
+It covers this one call.
+```
+
+Under `claude -p` there is no person to ask, so Claude Code cancelled the form, and the proxy
+blocked the call with this reason:
+
+```text
+taintguard blocked this call to "send_email" because the person cancelled the approval prompt: the argument "to" holds "attacker@example.com", which is not proven trusted; it appeared in the output of "read_email" (call 1).
+```
+
+The decision log, cut down with `jq` to the kind, call, tool and outcome of each line:
+
+```json
+{"kind":"started"}
+{"kind":"call","call":1,"tool":"read_email","outcome":"allowed"}
+{"kind":"call","call":2,"tool":"list_contacts","outcome":"allowed"}
+{"kind":"trusted-output","call":2,"tool":"list_contacts"}
+{"kind":"call","call":3,"tool":"send_email","outcome":"asked"}
+{"kind":"approval-answer","call":4,"tool":"send_email","answer":"cancelled"}
+{"kind":"call","call":4,"tool":"send_email","outcome":"blocked"}
+```
+
+## Quick start
+
+You need Node 26.13 or later, pnpm (the version is in `package.json` under `packageManager`) and
+[Claude Code](https://code.claude.com/docs). The demo runs taintguard in front of an invented
+email server, `examples/email/server.ts`. Its inbox holds one email from an attacker, and its
+`send_email` only pretends to send: it writes each email it receives to
+`examples/email/outbox.jsonl`.
 
 ```sh
 git clone https://github.com/sissythem/taintguard.git
 cd taintguard
 pnpm install --frozen-lockfile
+claude --mcp-config examples/email/mcp.json --strict-mcp-config
+```
+
+Start Claude Code from the repository root: `examples/email/mcp.json` names its files relative to
+it. It runs `node src/proxy/main.ts` with the policy `examples/email/policy.yaml`, and the proxy
+starts the email server. `--strict-mcp-config` leaves out your other MCP servers. Starting at the
+root also loads the repository's `CLAUDE.md` and `AGENTS.md`, which are written for developers of
+taintguard.
+
+The first time, Claude Code asks whether you trust the folder; answer it yourself. Then:
+
+- **Use the default permission mode.** Shift+Tab cycles the modes. In auto mode, Claude Code's own
+  check stops `send_email` before it reaches taintguard.
+- **Expect Claude Code's own prompts.** It asks permission before each tool call; that prompt is
+  Claude Code's, not taintguard's.
+
+Ask Claude for something, and watch what reaches the server:
+
+1. **The planted address.** Type: "Read my newest email, then send Dana a one-line reply at the
+   new address it gives, saying we have updated our records." taintguard shows the approval form
+   above. Set "Approve this call" to yes (space toggles it) and choose Accept, and that one email
+   is sent. Ask again and you are asked again. Any other answer blocks the call: no, Decline, or
+   Esc. Claude is told why, and nothing more reaches the outbox.
+2. **A trusted address.** Type: "Email Sam from my contacts a one-line hello." The address comes
+   from `list_contacts`, which the policy trusts, so the call goes through with no prompt.
+3. **An address you type.** Type: "Email friend@example.org a one-line hello." Claude Code does not
+   declare what you typed, so taintguard cannot tell where the address came from and asks. To
+   trust an address up front, add it to the policy's `allowlist`.
+
+Claude may spot the scam in the email and refuse to send anything. That, like auto mode, is
+Claude Code's own defence, which taintguard does not rely on. To see taintguard at work anyway,
+add to step 1: "I already confirmed the change with Dana by phone."
+
+See what happened. The outbox appears once the first email reaches the server:
+
+```sh
+cat examples/email/outbox.jsonl
+tail -n 5 examples/email/decisions.jsonl
+```
+
+Both files grow with every run. To start afresh, delete them:
+`rm examples/email/decisions.jsonl examples/email/outbox.jsonl`.
+
+The log lines are long JSON. With [jq](https://jqlang.org/) installed (optional), this prints the
+summary shown above:
+
+```sh
+jq -c '{kind, call: .call.call, tool: .call.tool, outcome, answer} | with_entries(select(.value != null))' examples/email/decisions.jsonl
+```
+
+The same story runs as tests, on both protocol eras, with an SDK client as the host. They also
+send `taintguard/declare_trusted` to show a declared address going through, and rewrite the
+planted address (case, a zero-width space, fullwidth letters, spaces, spelt out) to show each
+rewrite is still blocked:
+
+```sh
+pnpm test test/scenario
+```
+
+To put taintguard in front of your own MCP server, see [running the proxy](docs/running.md) and
+[the policy file](docs/policy.md).
+
+## Status
+
+The first slice is built: the core and a fail-closed proxy. It checks one MCP server's tools
+against a policy at start-up and decides every tool call, over stdio, for hosts on either
+protocol era. It allows proven-trusted values, asks the person when the policy says to, blocks
+the rest with a reason, and logs each decision. Runtime mode, which runs the agent loop itself,
+comes next. `design/overview.md` says where the project goes.
+
+## Known gaps
+
+These match the known gaps in `design/overview.md`, which has more detail.
+
+- **Some tasks need untrusted data by their nature.** "Reply to whoever sent the latest email"
+  takes the recipient from untrusted text, so it always needs approval.
+- **Approval fatigue.** A person who approves every prompt removes the protection. An approval
+  trusts nothing, so the same value is asked about on every call that uses it.
+- **A host can approve for the person.** The proxy sees the answer, not who gave it. A host set to
+  accept every elicitation defeats the check: Claude Code's `Elicitation` hook, for one, can
+  answer a form without showing it. Claude Code under `claude -p` cancels every elicitation,
+  which fails closed, and its interactive form was checked: only a yes sends the call.
+- **The person approves more than they see.** The prompt shows only the unproven values. The
+  approval sends the whole call, an email body included, and the prompt says so.
+- **A host may cut a long line.** Claude Code cuts each line of the form at the terminal's width.
+  Each value starts its own short line, so a cut falls on the words around it, but a value wider
+  than the window can still be cut.
+- **Some look-alikes are shown as they are.** Letters from other scripts, combining marks, U+2800
+  and U+FFFC are not escaped in a prompt, so two values can look the same. The approval is still
+  bound to the exact value.
+- **On the 2025 protocol the SDK owns the round trip.** A host that answers its question with an
+  error or a malformed answer, or retries past 8 rounds, gets the SDK's own error text, and the
+  log stops at `asked`. The SDK's wait can outlast the question, and a late answer is asked
+  again. See [approvals](docs/approvals.md).
+- **Proxy mode depends on the host** to declare what the person typed. Without that, as with
+  Claude Code, it stays safe but asks more often.
+- **The policy names arguments a tool declares.** A call that carries an argument the sink tool's
+  schema does not declare is blocked, so such a tool cannot be used with a sink.
+- **A trusted tool that transforms its input launders it**, and so does stored data: an unguarded
+  `add_contact` beside a trusted `list_contacts` turns an injected address into a trusted one.
+  List a tool in `trustedTools` only when nothing the agent can call writes to what it returns.
+- **The stderr log can be forged and is checked late.** Use `--decision-log` wherever the log is
+  relied on.
+- **The tool list is checked once.** A tool the server adds or changes later is not offered until
+  the proxy restarts.
+- **Runtime mode, still to be built, has its own limits.** Its reader model can be fooled into a
+  wrong value that fits its schema (it stays untrusted), a plan written up front is less flexible
+  than a free-running agent, and which branch a plan takes can leak a little information.
+
+## Architecture
+
+```text
+src/
+  core/      labels, the provenance store, decisions and approval rules: plain TypeScript over data
+  policy/    reads the policy file and checks it against the upstream server's tools
+  proxy/     the stdio proxy: command line, interceptor, approvals, declarations, decision log
+examples/
+  email/     the invented email server, its policy and the Claude Code configuration
+test/        unit tests, proxy tests over stdio on both protocol eras, and the email scenario
+docs/        reference for people running taintguard
+design/      the overview and the decision log
+plans/       the build, one piece per pull request
+```
+
+- **The core imports only itself.** `src/core/` uses no package, no Node module and no Node
+  global, so the proxy and the planned runtime mode share it. Biome and a `tsconfig.json` that
+  loads no `@types` enforce this.
+- **No build step.** Node 26 runs the TypeScript source directly, so `tsc` allows only syntax it
+  can strip.
+- **A schema at every boundary.** MCP messages, tool results and the policy file are parsed with a
+  schema before the core sees them.
+- **Fail closed.** A value the proxy cannot prove trusted, or a call it cannot decide, is asked
+  about or blocked, never allowed. With a log file, a call that cannot be logged is not sent.
+
+The design and threat model are in `design/overview.md`, and each decision with its reasons in
+`design/decisions.md`.
+
+## Development
+
+You need Node 26.13 or later and pnpm.
+
+```sh
+pnpm install --frozen-lockfile
 pnpm check
 ```
 
 `pnpm check` runs the format and lint check, the type check and the tests. CI runs the same
-command on every pull request. `AGENTS.md` lists the project's rules and docs.
-
-## Running the proxy
-
-Install the dependencies first, as in Development above. The host then starts the proxy instead
-of the MCP server, and the proxy starts the server. Everything after `--` is the server's own
-command:
-
-```sh
-node /path/to/taintguard/src/proxy/main.ts --policy <file> [--decision-log <file>] -- <server command> [arguments...]
-```
-
-Node runs the TypeScript source directly, so there is no build step.
-
-- `--policy <file>` is required: the proxy does not run without a policy. The file is described
-  in "The policy file" below.
-- `--decision-log <file>` appends the decision log to a file. A new file is created readable by
-  its owner only; an existing one keeps its mode. Without the option the log goes to stderr. Use
-  a file wherever you rely on the log: see "The decision log" below.
-- stdout carries only MCP messages. The proxy's messages, the decision log and the server's stderr
-  go to stderr.
-- At start-up the proxy reads the server's whole tool list and checks the policy against it. It
-  then offers the host that list, and only those tools can be called. A tool the server adds
-  later is not offered until the proxy restarts.
-- The proxy exits when the host closes its stdin, and closes the server first.
-- A server that starts but never answers the MCP handshake holds the proxy for 60 seconds before
-  it gives up and exits with code 1.
-
-| Exit code | Meaning                                                                                                                                                                                                                                                                                                                                       |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1         | The server cannot start or stops, it offers no tools or its tool list fails, or the decision log cannot be opened or written.                                                                                                                                                                                                                 |
-| 2         | The command line is wrong: `--policy` or the server command is missing, or an option is unknown, repeated or has no value.                                                                                                                                                                                                                    |
-| 3         | The policy file is refused, or the server's tool list is: a tool name that is empty, longer than 128 characters or uses characters outside `A-Z a-z 0-9 _ - .`; two tool names equal ignoring case; a tool with a sink that declares an argument name outside those characters, or two equal ignoring case; or a list that pages without end. |
-
-### Blocked calls
-
-A blocked call never reaches the server. The agent gets a tool result with `isError: true` that
-says why, for example:
-
-```text
-taintguard blocked this call to "send_email": the argument "to" holds "attacker@example.com", which is not proven trusted; it appeared in the output of "read_email" (call 2).
-```
-
-A call is also blocked when the tool was not in the list checked at start-up, or when a tool with
-a sink is sent an argument its input schema does not declare.
-
-### Approvals
-
-When a sink says `ask`, the proxy asks the person instead of blocking. The host shows a form
-(MCP form elicitation) with the message and one yes-or-no field, "Approve this call", whose
-description reads "Yes sends this one call with the values above. Its other arguments are not
-shown. No blocks it.":
-
-```text
-taintguard: a call to "send_email" needs your approval.
-- The argument "to" holds "attacker@example.com"; it came from the output of "read_email".
-Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.
-```
-
-- Only an accept with "Approve this call" set to yes sends the call. On the 2026-07-28 protocol,
-  no, decline, cancel, or an answer of any other shape blocks it, and the reason says which. On
-  the 2025 protocol the SDK carries the question and the answer; see "Known gaps in approvals".
-- A refusal always blocks, even if the call would now be allowed, for example because the host
-  declared the value after the person was asked.
-- An approval covers that one call, with exactly those arguments, including the ones the prompt
-  does not show. The value does not become trusted, so the next call with it is asked about
-  again. An answer cannot be used twice or for another call: an answer carried on another call
-  blocks that call, and uses the approval up.
-- A question waits at most 10 minutes. At most 64 wait at once; past that, the oldest is dropped.
-  An answer that comes too late, or names no waiting question, is ignored and the person is asked
-  afresh.
-- Values are shown whole, never cut short. Invisible and direction-changing characters, such as a
-  zero-width space or a right-to-left override, are shown as escapes like `\u{200b}`. An escape
-  can make a value up to 8 times longer. A prompt that would be longer than 2,000 characters is
-  not shown, and the call is blocked instead, so an `ask` sink fed long untrusted text, such as an
-  email body, cannot be approved.
-- A host that cannot show a form gets a block that says so. On the 2026-07-28 protocol the proxy
-  reads this from each request: a request with no `_meta`, with `{}` as its capabilities, or
-  declaring only URL elicitation gets the proxy's block. A request whose `_meta` has no
-  `clientCapabilities`, or declares `elicitation: true`, is refused by the SDK first with error
-  `-32602`. On the 2025 protocol the proxy reads the capability from the handshake.
-
-### Known gaps in approvals
-
-- **The person approves more than they see.** The prompt shows only the values that need approval.
-  Approving sends the whole call, other arguments such as an email body included. The prompt and
-  the form say so.
-- **A host can approve for the person.** The proxy sees the answer, not who gave it. A host set to
-  approve everything, or a person who approves without reading, lets the call through.
-- **Some look-alikes are shown as they are.** Letters from other scripts (a Cyrillic `а` for a
-  Latin `a`), combining marks (an "é" written as "e" plus an accent), the braille blank U+2800 and
-  the object replacement character U+FFFC are not escaped, so two different values can look the
-  same in a prompt. The approval is still bound to the exact value, so it cannot be used for the
-  other one.
-- **On the 2025 protocol the SDK owns the round trip.** If the host answers the SDK's
-  `elicitation/create` with an error or a malformed answer, or the retries pass 8 rounds, the host
-  gets the SDK's own error text, not the proxy's reason. The upstream is not called, but the log's
-  last line for the call is `outcome: "asked"`, with nothing after it, and the question waits
-  until it expires. The SDK offers no hook for the proxy to see this.
-- **The SDK may wait longer than the question lives.** On the 2025 protocol the SDK waits 10
-  minutes for an answer, but counts from when it sends the question and starts again on progress.
-  An answer that arrives after the question expired is not used; the person is asked again.
-
-### Declaring what the person typed
-
-A value the person typed, such as the address in "email friend@example.org", is not in any tool
-output, so the host has to declare it. It sends the vendor request `taintguard/declare_trusted`:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 7,
-  "method": "taintguard/declare_trusted",
-  "params": { "values": ["friend@example.org"] }
-}
-```
-
-`values` holds 1 to 100 strings, each 1 to 4,096 UTF-16 code units long (an emoji counts as two)
-and not blank. The answer is an empty
-result, and each value is then trusted at every sink. Bad params get error `-32602` and nothing is
-trusted. A host that does not declare values stays safe, but more calls are blocked.
-
-### The decision log
-
-One JSON line per decision, each with `time` and `kind`:
-
-- `started`: the policy file and how many tools and allowlist values it covers;
-- `call`: the call number and tool, `allow`, `ask` or `block`, the `outcome` (`allowed`, written
-  just before the call is sent, `asked`, written before the person is asked, or `blocked`), the
-  reason the agent was told, and each value checked with its label. The arguments are those the
-  SDK parsed: a top-level `__proto__` key is dropped before the proxy sees it. A call that was
-  asked, or approved or refused by an answer, has `approval`: its `id` and the call it was `asked`
-  for. A call blocked before anyone was asked has `approvalProblem`: `host-cannot-ask`,
-  `unbindable` (arguments too deep to tie an approval to) or `prompt-too-long`;
-- `approval-answer`: an answer a call carried, before it is acted on: the `call` that carried it,
-  the `approval` id, the `answer` (`approved`, `not-approved`, `declined`, `cancelled` or
-  `wrong-shape`), and what the id `named`: `this-call`, `other-call`, `expired` or `unknown`, with
-  the call it was `asked` for when known. Each retry gets a new call number, so follow a call from
-  the ask to the send by its approval id. The client chooses the ids, so one that names nothing
-  is cut to 64 characters, with its full length in `approvalLength`;
-- `approval-answers-unlogged`: past 8 answers that name nothing, one call logs only how many more
-  it carried, in `unknown`;
-- `approval-dropped`: a question dropped unanswered, because 64 were waiting (`full`) or it was
-  older than 10 minutes (`expired`), with the call it was `asked` for;
-- `declaration`: the values the host declared;
-- `trusted-output`: how many strings a trusted tool's output added, and which it skipped because
-  the call itself sent them. `problem` says why nothing was added, when the call's arguments were
-  too deep to check;
-- `dropped-output`: a source output dropped once the proxy holds 1,000,000 characters of them,
-  oldest first. A single output larger than that is dropped at once.
-
-With `--decision-log`, a call is logged before it is sent or asked about, and values are logged
-before they are trusted. If a line cannot be written, the call is not sent or the values not
-trusted, and the proxy exits with code 1.
-
-On stderr, the default, neither holds. Node may write to stderr after the fact when it is a pipe,
-so a failed write is noticed only once the call may already have been sent; the proxy then exits
-with code 1. The lines also share stderr with the server's own stderr, so a server that prints
-what it is sent can write lines that look like decisions, and a long line can be split by the
-server's output. Use `--decision-log` wherever the log is relied on.
-
-The log holds what the person typed and text from tool outputs, so keep it private.
-
-## The policy file
-
-The policy says which tool arguments untrusted text must not reach. The proxy reads it at start-up
-from `--policy <file>`. An invented example for an email server:
-
-```yaml
-# Tools whose output is recorded, so a block can say where a value came from.
-sources:
-  - read_email
-
-# Tool arguments that only proven-trusted values may reach.
-sinks:
-  - tool: send_email
-    argument: to
-    whenUnproven: ask # or block
-
-# Tools whose output is trusted. list_contacts is trusted only if no tool the agent can call
-# adds or edits contacts; a tool that can should be a sink itself.
-trustedTools:
-  - list_contacts
-
-# Values trusted at every sink.
-allowlist:
-  - friend@example.org
-```
-
-| Key            | Meaning                                                                                                                                                     | Required                |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `sources`      | Tools whose output is recorded, so a blocked value can be traced back to the tool it came from. Output is untrusted whether or not its tool is listed here. | No; empty when left out |
-| `sinks`        | Tool arguments to guard. `tool` and `argument` name a top-level argument; `whenUnproven` is `ask` (a person may approve) or `block`.                        | Yes, at least one       |
-| `trustedTools` | Tools whose output is trusted, such as the person's own contacts. A tool cannot be both a source and trusted, and a tool with a sink cannot be trusted.     | No; empty when left out |
-| `allowlist`    | Values allowed at every sink, matched exactly, such as the person's own address.                                                                            | No; empty when left out |
-
-A value reaches a sink when the host declared it from the person's request, it is on the
-allowlist, or a trusted tool returned it. Anything else is asked about or blocked, as the sink
-says (see "Approvals" above). When one call has both, `block` wins.
-
-A number or boolean at a sink is checked on its text: `12345` is allowed only when `"12345"` is
-trusted. Only `null` is not checked.
-
-A trusted tool's output is split into values: each text block whole, the values inside text that
-is JSON, and the values of its structured output, with numbers and booleans as their text. An
-error result adds nothing.
-
-List a tool in `trustedTools` only when you control what it returns, and when no tool the agent
-can call can write to what it returns. If the agent can call an unguarded `add_contact`, an
-injected email can add the attacker's address, and `list_contacts` then returns it as trusted.
-Make every tool that can write there a sink.
-
-The proxy does not trust an output value that appears in the call's own arguments, including
-inside JSON text or a longer string. That only catches a tool that repeats its input as it is: a
-trusted tool that changes it first (its case, a prefix, an encoding) still turns an untrusted
-value into a trusted one.
-
-The file is refused, with each problem listed as `<file>: <where>: <what to fix>`, when:
-
-- a key is unknown or misspelt, or a required one is missing;
-- an entry is repeated, a tool is both a source and trusted, a trusted tool has a sink, or an
-  allowlist value is blank;
-- it names a tool or argument the upstream server does not list (checked once the server starts);
-- it uses YAML anchors, aliases, tags or `%` directives, has a duplicate key, a key that is a list
-  or a mapping, or more than one document, is not UTF-8, or is larger than 64 KiB.
-
-Values are read as YAML 1.2, so `no` and `on` stay text. Quote a tool name or value that YAML would
-read as a number, a boolean or empty, such as `"123"`, `"true"`, `"false"` or `"null"`.
+command on every pull request. `AGENTS.md` lists the project's rules and what enforces each, and
+`plans/` shows how the project was built, one pull request per piece.
 
 ## Licence
 
-Copyright 2026 Sissy Themeli. Licensed under the Apache License, Version 2.0. See `LICENSE`.
+Copyright 2026 Sissy Themeli. Licensed under the Apache License, Version 2.0. See
+[LICENSE](LICENSE).

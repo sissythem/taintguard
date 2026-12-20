@@ -93,7 +93,7 @@ function stopWhenEitherSideCloses(upstream: Client, downstream: StdioServerHandl
   };
 
   stopProxy = stop;
-  process.stdin.once("close", () => stop());
+  whenHostInputEnds(() => stop());
   upstream.onclose = () => {
     if (stopping) {
       return;
@@ -101,6 +101,21 @@ function stopWhenEitherSideCloses(upstream: Client, downstream: StdioServerHandl
     writeError("The upstream server exited.");
     stop(exitCodes.failure);
   };
+}
+
+/**
+ * Calls `onEnd` once the host's input ends. A pipe emits `close` when the host closes it, but a
+ * file, such as `/dev/null`, only emits `end`, and input that ended before this runs emits
+ * neither again, so all three are checked, as the SDK's stdio transport does.
+ */
+function whenHostInputEnds(onEnd: () => void): void {
+  const { stdin } = process;
+  if (stdin.readableEnded || stdin.destroyed) {
+    onEnd();
+    return;
+  }
+  stdin.once("end", onEnd);
+  stdin.once("close", onEnd);
 }
 
 /**

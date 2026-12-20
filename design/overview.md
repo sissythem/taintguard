@@ -73,7 +73,7 @@ trusted, which values are trusted everywhere, and which tools are sources, named
 say where a value came from. It lives outside the core, in `src/policy/`, because reading it needs
 a file, zod and a YAML parser; its sink entries are checked against the core's `Sink` type at
 compile time, so the two cannot drift. Unknown keys, contradictions and unknown tools or arguments
-fail at start. The format is in the README.
+fail at start. The format is in `docs/policy.md`.
 
 ## Proxy mode
 
@@ -152,7 +152,7 @@ the loop on its side would leave nothing to enforce.
 
 ## Known gaps
 
-These are documented in the README as well as here.
+The README lists them too, more briefly.
 
 - **Some tasks need untrusted data by their nature.** "Reply to whoever sent the latest email"
   takes the recipient from untrusted text, so it always needs approval. That is the intended
@@ -170,11 +170,18 @@ These are documented in the README as well as here.
   trusts nothing, the same value is asked about on every call that uses it.
 - **A host can approve for the person.** The proxy sees only the answer, not who gave it. A host
   set to accept every elicitation, or one that fills the form itself, defeats the check. Claude
-  Code under `claude -p` cancels every elicitation, which fails closed; its interactive prompt has
-  not been checked.
+  Code's `Elicitation` hook can do that: its hooks docs say a hook can accept, decline or cancel
+  a form with no dialog shown. Claude Code under `claude -p` cancels every elicitation, which
+  fails closed. Its interactive form was checked on 2026-12-20: only an accept with
+  `approve: true` sent the call (see `design/decisions.md`).
 - **The person approves more than they see.** The prompt shows only the unproven values, to stay
   short, but the approval forwards every argument of the call, such as an email body. The prompt
-  and the form say the other arguments are not shown.
+  says the other arguments are not shown.
+- **A host may cut what it shows.** Claude Code cuts each line of an elicitation form at the
+  terminal's width, with "…". The prompt keeps its lines short and starts each value on its own
+  line, so a cut falls on the words around a value, but a value wider than the host's window can
+  still be cut, and the person approves a value they did not see whole. The approval is still bound
+  to the exact value.
 - **Some look-alikes are shown as they are.** A prompt escapes invisible and direction-changing
   characters, but letters from other scripts (a Cyrillic `а` for a Latin `a`), combining marks
   (an "é" written as "e" plus an accent), the braille blank U+2800 and U+FFFC are shown as they
@@ -188,7 +195,8 @@ These are documented in the README as well as here.
   question and restarts on progress, so a late answer finds the question expired and the person
   is asked again.
 - **Proxy mode depends on the host** to declare trusted values. Without that it stays safe but
-  asks more often.
+  asks more often. Claude Code declares nothing, so behind it an address the person typed is
+  asked about.
 - **The policy names arguments a tool declares.** An argument a tool takes without declaring it
   in its input schema (`To` beside `to`, or any name its schema's `additionalProperties` allows)
   matches no sink. The proxy blocks any call to a sink tool that carries one, so a tool that
@@ -226,7 +234,9 @@ These are documented in the README as well as here.
 
 ## Where we are
 
-The proxy checks one upstream server's tools against a policy at start-up and decides every tool
-call, over stdio, for hosts on either protocol era. It allows proven-trusted values, asks the
-person through form elicitation when the policy says to, blocks the rest with a reason, and logs
-each decision. What comes next is in `plans/2026-12-19-first-slice.md`.
+The first slice is built. The proxy checks one upstream server's tools against a policy at
+start-up and decides every tool call, over stdio, for hosts on either protocol era. It allows
+proven-trusted values, asks the person through form elicitation when the policy says to, blocks
+the rest with a reason, and logs each decision. The README's quick start runs it under Claude Code
+in front of an invented email server (`examples/email/`), and the scenario tests run the same
+story. Runtime mode is next, in its own plan.

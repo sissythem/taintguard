@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "email": {
+      "command": "node",
+      "args": [
+        "src/proxy/main.ts",
+        "--policy",
+        "examples/email/policy.yaml",
+        "--decision-log",
+        "examples/email/decisions.jsonl",
+        "--",
+        "node",
+        "examples/email/server.ts",
+        "--outbox",
+        "examples/email/outbox.jsonl"
+      ]
+    }
+  }
+}

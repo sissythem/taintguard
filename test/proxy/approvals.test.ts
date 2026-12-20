@@ -141,8 +141,11 @@ describe.each(eras)("approvals, to a host on the $name protocol", ({ options }) 
     expect(prompts).toEqual([
       [
         'taintguard: a call to "send_message" needs your approval.',
-        `- The argument "cc" holds "${plantedAddress}"; it came from the output of "read_inbox".`,
-        "Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.",
+        `- "${plantedAddress}"`,
+        '  is in the argument "cc"; it came from the output of "read_inbox".',
+        "Approve only if you meant this call to be made with these values.",
+        "Its other arguments are not shown.",
+        "It covers this one call.",
       ].join("\n"),
     ]);
   });
@@ -521,7 +524,7 @@ describe("approvals, to a raw 2026-07-28 host", () => {
     },
   );
 
-  it("asks with the approval form, which says the other arguments are not shown", async () => {
+  it("asks with the approval form, one required yes or no", async () => {
     const response = z
       .object({
         result: z.object({
@@ -536,7 +539,6 @@ describe("approvals, to a raw 2026-07-28 host", () => {
     const [request] = Object.values(response.result.inputRequests);
     expect(request?.params.requestedSchema).toEqual(approvalForm);
     expect(approvalForm.required).toEqual(["approve"]);
-    expect(JSON.stringify(approvalForm)).toContain("Its other arguments are not shown.");
   });
 
   it("blocks a call the person declined, even once its value has been declared since", async () => {

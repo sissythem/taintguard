@@ -713,3 +713,162 @@ approval are the proxy's own UUIDs and are logged whole.
 **Why:** the client chooses these ids. Copied whole, one request with a 2 MB key made a 2 MB log
 line, and one call can carry many keys. A cut id still shows that the answer named nothing, and
 the length shows it was cut.
+
+## 2026-12-20: the example email server lives in `examples/email/`, beside the mock upstream
+
+**Chosen:** the scenario and the quick start run one invented email server,
+`examples/email/server.ts`, with its policy (`policy.yaml`) and a Claude Code configuration
+(`mcp.json`) beside it. It has three tools: `read_email` returns one email an attacker planted,
+`list_contacts` returns the person's saved contacts, and `send_email` only pretends to send. Its
+values are in `mailbox.ts`, so tests import them without starting it. `--outbox <file>` appends
+each email `send_email` received, and the scenario tests read that file to prove a blocked call
+never reached the server. `test/fixtures/mock-upstream.ts` stays as it is, for the protocol edge
+cases. `tsconfig.json` includes `examples`, so `tsc` checks it. Biome already lints every file;
+its `noConsole` rule now covers `examples/` as well as `src/`, because the example server speaks
+the protocol on stdout too.
+
+It is built on the SDK's high-level `McpServer` and `registerTool`, with a zod schema for
+`send_email`. The SDK derives the input schema the proxy checks from it, and validates arguments
+before the handler runs.
+
+**Why:** the quick start and the tests should run the same server, and a quick start that points
+into `test/fixtures/` reads as test plumbing. The mock upstream needs the low-level `Server` to
+list pages, break `tools/list` and crash; an example server needs none of that, and `McpServer` is
+how the SDK's own guides write one. The outbox is the server's own record, so it proves what
+arrived independently of the proxy's log, and it shows a person running the demo what was sent.
+`list_contacts` gives the demo an allowed call, since Claude Code declares nothing (see the next
+entry).
+
+The configuration names paths relative to the repository root. Claude Code starts a stdio server
+in the directory it was started in: checked with Claude Code 2.1.352, run as `claude -p` from the
+root, where the decision log and outbox appeared under `examples/email/`. Its MCP docs do not say
+so, and advise against relying on the working directory: a server should read
+`CLAUDE_PROJECT_DIR`, which Claude Code sets in the server's own environment. That variable cannot
+be used in the configuration's arguments. Claude Code expands `${VAR}` there from its own
+environment, where `CLAUDE_PROJECT_DIR` is not set: a `claude -p` run from another directory, with
+every path written as `${CLAUDE_PROJECT_DIR}/...`, failed to connect to the server. The docs'
+`${CLAUDE_PROJECT_DIR:-.}` falls back to the working directory, which gains nothing. A plugin's
+MCP configuration does get it substituted, but packing the demo as a plugin is more than it
+needs, and reading the variable inside the proxy would tie the proxy to one host. So the README
+says to start Claude Code from the repository root. For a demo that is a fair price, and a person
+who installs taintguard for real writes absolute paths in their own configuration.
+
+**Rules out:** a project-level `.mcp.json`, which would load the demo into every Claude Code
+session opened in the repository, and replacing the mock upstream with the email server.
+
+## 2026-12-20: Claude Code does not declare what the person typed
+
+**Found:** Claude Code has no way to send `taintguard/declare_trusted`. Its MCP docs list only the
+methods it sends itself, and the MCP settings (command, arguments, environment, headers, timeouts)
+add none. Hooks run commands or call a listed tool; none writes a request into Claude Code's own
+connection to a server. A client sends a vendor method only if it implements it.
+
+**So:** behind Claude Code, an address the person types is asked about, with "taintguard cannot
+tell where it came from", like any other unproven value. The README says so and shows it. The
+scenario tests send `taintguard/declare_trusted` from an SDK client to prove the declared path.
+An address the person uses often belongs in the policy's `allowlist`, or comes from a trusted
+tool such as `list_contacts`.
+
+Plugins add nothing here: a Claude Code plugin bundles parts Claude Code already has (skills,
+agents, hooks, MCP and LSP servers, monitors and the like), and its plugin reference lists none
+that writes into Claude Code's connection to a server.
+
+**Rules out, for now:** a hook of type `mcp_tool` on `UserPromptSubmit`, which Claude Code's hook
+docs describe as calling a tool on a configured server. Two things make it unsafe:
+
+- The prompt the hook receives is not only what the person typed. Its docs say pasted content
+  arrives expanded in place, so an address pasted in from an email would be declared trusted, and
+  the attacker's address would pass.
+- The proxy would have to offer declaring as a tool. The model could then call it too, unless a
+  deny rule withholds it, and the hook docs do not say that a hook's own call respects deny rules.
+  An injected email could then declare the attacker's address.
+
+The hook also passes the whole prompt, not the values in it. None of this is safe without a new
+design, which this slice does not add.
+
+## 2026-12-20: the README shows the project; the reference lives in `docs/`
+
+**Chosen:** the README is a short tour: what taintguard is and why, how it works, what a real run
+looks like, a quick start in front of the example email server, the known gaps, the layout and
+how to develop it. The reference it held moves to `docs/`, unchanged in substance:
+`docs/running.md` (the command line, output streams, exit codes and blocked calls),
+`docs/policy.md`, `docs/approvals.md` (with its known gaps and declarations) and
+`docs/decision-log.md`. The README's known gaps are a shorter copy of those in
+`design/overview.md`, which stays the full list.
+
+**Why:** a reader deciding whether taintguard is worth a look needs the idea, a run and a way to
+try it in a few minutes; a person running it needs every option and edge case. One page served
+the second reader and lost the first. "Design docs live in `design/`" above kept `docs/` for
+documentation of the project for its users, which is what this is. The examples in "What a run
+looks like" are copied from a `claude -p` run and the scenario tests, not written by hand.
+
+**Rules out:** a docs site for now, and design notes in `docs/`.
+
+## 2026-12-20: Claude Code's interactive form: what it shows and what it sends
+
+**Found:** Claude Code 2.1.352, interactive, in its default permission mode, on protocol
+2026-07-28, in front of the proxy and the example email server. A person ran it while a recorder
+between Claude Code and the proxy kept every line.
+
+- **What it shows:** a form headed `MCP server "email" requests your input`, then the prompt
+  message, then the field `Approve this call*` showing `not set` (the field is required), with its
+  description under it, and two buttons, Accept and Decline. The arrow keys move between them,
+  space toggles the field, backspace unsets it and Esc cancels.
+- **What it sends:** each answer comes back as `inputResponses` on a retried `tools/call`, keyed by
+  the proxy's approval id. The request's `_meta` holds `claudecode/toolUseId`,
+  `io.modelcontextprotocol/clientCapabilities`, `io.modelcontextprotocol/clientInfo`,
+  `io.modelcontextprotocol/protocolVersion` and `progressToken`.
+  - Field set to yes, then Accept: `{"action":"accept","content":{"approve":true}}`. The proxy
+    sent that one call, and the next identical call was asked about again.
+  - Field set to no: `{"action":"accept","content":{"approve":false}}`, blocked as
+    `not-approved`. The person chose Decline after setting the field, and which control sent this
+    was not established: once the field holds a value, Claude Code's answer may arrive as an
+    accept carrying it.
+  - Decline with the field untouched: `{"action":"decline"}`, blocked as `declined`.
+  - Esc: `{"action":"cancel"}`, blocked as `cancelled`.
+
+  Every answer but an explicit yes blocked the call, and the outbox held exactly one email.
+- **It cuts long lines:** every line of the form is cut at the terminal's width with "…". In a
+  terminal about 120 columns wide, the prompt's last line ended "Its other arguments are…" and
+  the field's description "Its other arguments…".
+- **Auto mode stops the call first:** in Claude Code's auto permission mode, its own check flagged
+  the untrusted content in the tool result and stopped `send_email` before it reached the proxy.
+
+**Not checked:** the 2025 protocol in an interactive session, URL-mode elicitation, and hosts
+other than Claude Code.
+
+**So:** the proxy's reading of answers holds for Claude Code as it is: only
+`accept` with `approve: true` sends a call. The prompt is laid out for a host that cuts lines (see
+the next entry). A host can still answer for the person: Claude Code's `Elicitation` hook can
+accept, decline or cancel a request with no dialog shown, as its hooks docs describe. The quick
+start asks for the default permission mode, since auto mode stops the demo before taintguard
+sees the call.
+
+To repeat the check, put a small recorder in front of the proxy in an MCP config (a script that
+starts the proxy, copies each line in both directions to it, and appends each to a file), start
+`claude --mcp-config <file> --strict-mcp-config` from the repository root, ask for the reply in
+the quick start, and answer the form once with each control.
+
+## 2026-12-20: a prompt puts each value at the start of its own short line
+
+**Chosen:** the approval prompt is laid out in short lines. The first names the tool. Each
+unproven value then starts its own line, quoted (a number or boolean as it is), and the next line,
+indented, says where it sits in the call and where it came from. The closing sentence is three
+lines: "Approve only if you meant this call to be made with these values.", "Its other arguments
+are not shown." and "It covers this one call." The form's field description is shortened to "Yes
+sends this one call. No blocks it.", since the message already says the other arguments are not
+shown. When the values are short, no line is longer than 72 characters. This replaces the layout
+in "a prompt shows every value whole, with unclear characters escaped" above, where each value sat
+inside a sentence on one long line; the rest of that entry (escaping, no cutting, the 2,000
+character limit) stands.
+
+**Why:** Claude Code's interactive form cuts every line at the terminal's width with "…" (see
+"Claude Code's interactive form" above). In a terminal about 120 columns wide, the old prompt's
+last line ended "Its other arguments are…", and a value late in a long line could have been cut
+the same way. A value at the start of a short line is the last thing a cut reaches.
+
+**Rules out:** wrapping lines inside a value. A break inside a value would be a character the
+person might read as part of it.
+
+**Known gaps:** a value wider than the host's window can still be cut by the host, and the proxy
+cannot know the width. See Known gaps in `design/overview.md`.

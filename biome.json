@@ -35,7 +35,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/**"],
+      "includes": ["src/**", "examples/**"],
       "linter": {
         "rules": {
           "suspicious": {
