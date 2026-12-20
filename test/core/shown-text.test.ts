@@ -22,7 +22,7 @@ describe("showText", () => {
     { character: "a private-use character", value: "friend\uE000@example.org", shown: "\\u{e000}" },
     { character: "an unassigned code point", value: "friend\u0378@example.org", shown: "\\u{378}" },
     { character: "a lone surrogate", value: "friend\uD800@example.org", shown: "\\ud800" },
-  ])("escapes $character, so the value cannot pass for another", ({ value, shown }) => {
+  ])("escapes $character, so it cannot hide in the quoted value", ({ value, shown }) => {
     expect(showText(value)).toContain(shown);
   });
 
