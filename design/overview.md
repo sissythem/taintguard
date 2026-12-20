@@ -131,6 +131,8 @@ friction, not safety: a host that does not declare trusted values causes more ap
 ```mermaid
 flowchart LR
   U[Person's request] --> PL[Planner model]
+  A[Attached text] -- names only --> PL
+  A -- untrusted text --> QR
   PL -- plan: a list of tool calls and reads --> IN[Interpreter]
   IN --> C[Core: labels and policy]
   IN --> T[Tools]
@@ -138,12 +140,16 @@ flowchart LR
   QR -- typed values, labelled untrusted --> IN
 ```
 
-- **Planner:** a model that sees only the person's request and the tool definitions, and writes
+- **Planner:** a model that sees only the person's request, the tool definitions and the names of
+  any attachments, and writes
   the plan as a flat list of steps: tool calls, and reads that ask the reader for typed values.
   It never reads untrusted text, so injected instructions cannot change which tools are called.
   The plan has no loops or branches (see `design/decisions.md`).
 - **Interpreter:** runs the plan, keeps a label on every value, and asks the core for a decision
   before each tool call.
+- **Attachments:** text the person brings from elsewhere, such as a pasted email, goes in beside
+  the request rather than inside it, so it never reaches the planner and what is read from it
+  is untrusted.
 - **Quarantined reader:** the only part that reads untrusted content. It cannot call tools, and
   it returns structured output that must match a schema (for example "the sender's address").
   Everything it returns is labelled untrusted.

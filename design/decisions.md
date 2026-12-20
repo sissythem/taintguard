@@ -992,3 +992,34 @@ through `showText`, so an untrusted value cannot hide characters or move the cur
 **Why:** the loop runs in one process, with no client between taintguard and the person, so the
 proxy's pending approvals, ids and binding are not needed. The shared modules stay where they are
 until a second change makes moving them worth it.
+
+## 2026-12-20: in runtime mode, text the person attaches is untrusted
+
+**Chosen:** `--attach <file>` (repeatable) gives runtime mode text the person brought from
+elsewhere, such as a pasted email or a saved web page. The planner sees each attachment's name
+and size, never its text, and a plan reads one with a `read` step, as it reads a call's result.
+What the reader returns from it is untrusted, with an `attachment` origin that names the file,
+so a sink asks or blocks and the prompt says where the value came from.
+
+**Why:** "a plan's literal is trusted only when the person's request contains it" above trusts
+the whole request, so an email pasted into it becomes trusted, and an attacker's address in that
+email can reach `send_email` with no prompt and no warning. "Reply to this" with a pasted email
+is a common way to use an agent, so it needs a way in that keeps the protection on. An
+attachment takes the path a tool's output already takes, so it adds no new kind of trust.
+
+**Alternatives:**
+
+- _Only document the gap:_ the protection would still switch off silently whenever someone
+  pastes, and few people read the docs first.
+- _Guess pasted text inside the request_ (quoted lines, mail headers, length): a guess has to be
+  right for every paste, and a wrong guess either trusts the email or asks about the person's own
+  words.
+- _Values the person marks as trusted on the command line_, noted as a later step in that entry:
+  it also tightens what is trusted inside the request, but it leaves pasted text with no safe way
+  in. It can still come later.
+
+**Rules out:** reading attachments from anything but local files in this plan, such as stdin or a
+URL.
+
+**Known gaps:** text pasted into `--request` instead of attached is still trusted. `--help` and
+`docs/runtime.md` say to attach anything the person did not write.
