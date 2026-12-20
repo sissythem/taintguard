@@ -46,7 +46,8 @@ export class ProxyProcess {
   readonly stdoutLines: string[] = [];
   private readonly child: ChildProcess;
   private readonly exit: Promise<ProxyExit>;
-  private readonly pendingResponses = new Map<number, () => void>();
+  private readonly pendingResponses = new Map<number, (response: unknown) => void>();
+  private readonly serverRequestAnswers = new Map<string, unknown>();
   private stderr = "";
 
   constructor(args: readonly string[]) {
@@ -67,26 +68,35 @@ export class ProxyProcess {
     this.child.stdin?.write(`${JSON.stringify(message)}\n`);
   }
 
-  /** Sends a request and resolves once a response with the same id arrives. */
-  async request(id: number, method: string, params: object = {}): Promise<void> {
+  /** Sends a request and resolves with the parsed response once one with the same id arrives. */
+  async request(id: number, method: string, params: object = {}): Promise<unknown> {
     return this.requestRaw(id, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
   }
 
   /**
    * Sends a request already written as one line of JSON, for a message `JSON.stringify` cannot
-   * build, such as one nested too deeply for it. Resolves once a response with `id` arrives.
+   * build, such as one nested too deeply for it. Resolves with the parsed response once one with
+   * `id` arrives.
    */
-  async requestRaw(id: number, line: string): Promise<void> {
-    const answered = new Promise<void>((resolve) => this.pendingResponses.set(id, resolve));
+  async requestRaw(id: number, line: string): Promise<unknown> {
+    const answered = new Promise<unknown>((resolve) => this.pendingResponses.set(id, resolve));
     this.child.stdin?.write(`${line}\n`);
     return answered;
   }
 
-  /** Completes the 2025 handshake, as a host does first. */
-  async initialize(): Promise<void> {
+  /**
+   * Answers every request the proxy sends with `method` with `result`, as a host answers
+   * `elicitation/create`.
+   */
+  answerServerRequests(method: string, result: unknown): void {
+    this.serverRequestAnswers.set(method, result);
+  }
+
+  /** Completes the 2025 handshake, as a host does first, declaring `capabilities`. */
+  async initialize(capabilities: object = {}): Promise<void> {
     await this.request(0, "initialize", {
       protocolVersion: "2025-06-18",
-      capabilities: {},
+      capabilities,
       clientInfo: { name: "test-host", version: "1.0.0" },
     });
     this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
@@ -104,10 +114,22 @@ export class ProxyProcess {
   private receive(line: string): void {
     this.stdoutLines.push(line);
     const message = parseJson(line);
-    const id = responseId(message);
-    if (typeof id === "number") {
-      this.pendingResponses.get(id)?.();
-      this.pendingResponses.delete(id);
+    if (typeof message !== "object" || message === null || !("id" in message)) {
+      return;
+    }
+    if ("method" in message) {
+      this.answerServerRequest(message.id, message.method);
+      return;
+    }
+    if (typeof message.id === "number") {
+      this.pendingResponses.get(message.id)?.(message);
+      this.pendingResponses.delete(message.id);
+    }
+  }
+
+  private answerServerRequest(id: unknown, method: unknown): void {
+    if (typeof method === "string" && this.serverRequestAnswers.has(method)) {
+      this.send({ jsonrpc: "2.0", id, result: this.serverRequestAnswers.get(method) });
     }
   }
 }
@@ -118,10 +140,4 @@ function parseJson(line: string): unknown {
   } catch {
     return undefined;
   }
-}
-
-function responseId(message: unknown): unknown {
-  return typeof message === "object" && message !== null && "id" in message
-    ? message.id
-    : undefined;
 }

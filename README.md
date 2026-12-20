@@ -4,9 +4,9 @@ Data-flow control for AI agents: a proxy between an agent and its MCP tools that
 data, such as text from an email or a web page, from reaching sensitive tool arguments.
 
 **Status:** the proxy checks one MCP server's tool calls against a policy file. It allows a value
-at a sink only when it is proven trusted, blocks the rest with a reason, and logs each decision.
-Approvals are not built yet, so a call the policy says to ask about is blocked. See
-`design/overview.md` for the design and `plans/` for the build.
+at a sink only when it is proven trusted, asks the person when the policy says to, blocks the
+rest with a reason, and logs each decision. See `design/overview.md` for the design and `plans/`
+for the build.
 
 ## Development
 
@@ -66,6 +66,63 @@ taintguard blocked this call to "send_email": the argument "to" holds "attacker@
 A call is also blocked when the tool was not in the list checked at start-up, or when a tool with
 a sink is sent an argument its input schema does not declare.
 
+### Approvals
+
+When a sink says `ask`, the proxy asks the person instead of blocking. The host shows a form
+(MCP form elicitation) with the message and one yes-or-no field, "Approve this call", whose
+description reads "Yes sends this one call with the values above. Its other arguments are not
+shown. No blocks it.":
+
+```text
+taintguard: a call to "send_email" needs your approval.
+- The argument "to" holds "attacker@example.com"; it came from the output of "read_email".
+Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.
+```
+
+- Only an accept with "Approve this call" set to yes sends the call. On the 2026-07-28 protocol,
+  no, decline, cancel, or an answer of any other shape blocks it, and the reason says which. On
+  the 2025 protocol the SDK carries the question and the answer; see "Known gaps in approvals".
+- A refusal always blocks, even if the call would now be allowed, for example because the host
+  declared the value after the person was asked.
+- An approval covers that one call, with exactly those arguments, including the ones the prompt
+  does not show. The value does not become trusted, so the next call with it is asked about
+  again. An answer cannot be used twice or for another call: an answer carried on another call
+  blocks that call, and uses the approval up.
+- A question waits at most 10 minutes. At most 64 wait at once; past that, the oldest is dropped.
+  An answer that comes too late, or names no waiting question, is ignored and the person is asked
+  afresh.
+- Values are shown whole, never cut short. Invisible and direction-changing characters, such as a
+  zero-width space or a right-to-left override, are shown as escapes like `\u{200b}`. An escape
+  can make a value up to 8 times longer. A prompt that would be longer than 2,000 characters is
+  not shown, and the call is blocked instead, so an `ask` sink fed long untrusted text, such as an
+  email body, cannot be approved.
+- A host that cannot show a form gets a block that says so. On the 2026-07-28 protocol the proxy
+  reads this from each request: a request with no `_meta`, with `{}` as its capabilities, or
+  declaring only URL elicitation gets the proxy's block. A request whose `_meta` has no
+  `clientCapabilities`, or declares `elicitation: true`, is refused by the SDK first with error
+  `-32602`. On the 2025 protocol the proxy reads the capability from the handshake.
+
+### Known gaps in approvals
+
+- **The person approves more than they see.** The prompt shows only the values that need approval.
+  Approving sends the whole call, other arguments such as an email body included. The prompt and
+  the form say so.
+- **A host can approve for the person.** The proxy sees the answer, not who gave it. A host set to
+  approve everything, or a person who approves without reading, lets the call through.
+- **Some look-alikes are shown as they are.** Letters from other scripts (a Cyrillic `а` for a
+  Latin `a`), combining marks (an "é" written as "e" plus an accent), the braille blank U+2800 and
+  the object replacement character U+FFFC are not escaped, so two different values can look the
+  same in a prompt. The approval is still bound to the exact value, so it cannot be used for the
+  other one.
+- **On the 2025 protocol the SDK owns the round trip.** If the host answers the SDK's
+  `elicitation/create` with an error or a malformed answer, or the retries pass 8 rounds, the host
+  gets the SDK's own error text, not the proxy's reason. The upstream is not called, but the log's
+  last line for the call is `outcome: "asked"`, with nothing after it, and the question waits
+  until it expires. The SDK offers no hook for the proxy to see this.
+- **The SDK may wait longer than the question lives.** On the 2025 protocol the SDK waits 10
+  minutes for an answer, but counts from when it sends the question and starts again on progress.
+  An answer that arrives after the question expired is not used; the person is asked again.
+
 ### Declaring what the person typed
 
 A value the person typed, such as the address in "email friend@example.org", is not in any tool
@@ -91,9 +148,22 @@ One JSON line per decision, each with `time` and `kind`:
 
 - `started`: the policy file and how many tools and allowlist values it covers;
 - `call`: the call number and tool, `allow`, `ask` or `block`, the `outcome` (`allowed`, written
-  just before the call is sent, or `blocked`), the reason the agent was told, and each value
-  checked with its label. The arguments are those the SDK parsed: a top-level `__proto__` key is
-  dropped before the proxy sees it;
+  just before the call is sent, `asked`, written before the person is asked, or `blocked`), the
+  reason the agent was told, and each value checked with its label. The arguments are those the
+  SDK parsed: a top-level `__proto__` key is dropped before the proxy sees it. A call that was
+  asked, or approved or refused by an answer, has `approval`: its `id` and the call it was `asked`
+  for. A call blocked before anyone was asked has `approvalProblem`: `host-cannot-ask`,
+  `unbindable` (arguments too deep to tie an approval to) or `prompt-too-long`;
+- `approval-answer`: an answer a call carried, before it is acted on: the `call` that carried it,
+  the `approval` id, the `answer` (`approved`, `not-approved`, `declined`, `cancelled` or
+  `wrong-shape`), and what the id `named`: `this-call`, `other-call`, `expired` or `unknown`, with
+  the call it was `asked` for when known. Each retry gets a new call number, so follow a call from
+  the ask to the send by its approval id. The client chooses the ids, so one that names nothing
+  is cut to 64 characters, with its full length in `approvalLength`;
+- `approval-answers-unlogged`: past 8 answers that name nothing, one call logs only how many more
+  it carried, in `unknown`;
+- `approval-dropped`: a question dropped unanswered, because 64 were waiting (`full`) or it was
+  older than 10 minutes (`expired`), with the call it was `asked` for;
 - `declaration`: the values the host declared;
 - `trusted-output`: how many strings a trusted tool's output added, and which it skipped because
   the call itself sent them. `problem` says why nothing was added, when the call's arguments were
@@ -101,9 +171,9 @@ One JSON line per decision, each with `time` and `kind`:
 - `dropped-output`: a source output dropped once the proxy holds 1,000,000 characters of them,
   oldest first. A single output larger than that is dropped at once.
 
-With `--decision-log`, a call is logged before it is sent, and values are logged before they are
-trusted. If a line cannot be written, the call is not sent or the values not trusted, and the
-proxy exits with code 1.
+With `--decision-log`, a call is logged before it is sent or asked about, and values are logged
+before they are trusted. If a line cannot be written, the call is not sent or the values not
+trusted, and the proxy exits with code 1.
 
 On stderr, the default, neither holds. Node may write to stderr after the fact when it is a pipe,
 so a failed write is noticed only once the call may already have been sent; the proxy then exits
@@ -148,8 +218,7 @@ allowlist:
 
 A value reaches a sink when the host declared it from the person's request, it is on the
 allowlist, or a trusted tool returned it. Anything else is asked about or blocked, as the sink
-says. Until approvals are built, `ask` blocks too, and the reason says the call needs a person's
-approval.
+says (see "Approvals" above). When one call has both, `block` wins.
 
 A number or boolean at a sink is checked on its text: `12345` is allowed only when `"12345"` is
 trusted. Only `null` is not checked.

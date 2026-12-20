@@ -27,10 +27,11 @@ publishing to npm.
 
 ## What exists today
 
-Pieces 1 to 5a: the tooling, the core in `src/core/`, the policy file's parser and tool check in
+Pieces 1 to 5b: the tooling, the core in `src/core/`, the policy file's parser and tool check in
 `src/policy/`, and the proxy in `src/proxy/`, which checks the policy against the upstream's tool
-list at start-up, decides each call, takes `taintguard/declare_trusted` and writes the decision
-log. Its tests run on both protocol eras. Approvals are not built: an `ask` is blocked.
+list at start-up, decides each call, asks the person through form elicitation when a sink says
+`ask`, takes `taintguard/declare_trusted` and writes the decision log. Its tests run on both
+protocol eras. Accept and decline in an interactive Claude Code session are not checked yet.
 
 ## Decisions taken
 
@@ -104,7 +105,8 @@ Each piece is one pull request that leaves `main` working.
   elicitation request; the SDK sends it as `elicitation/create` to clients on the 2025 protocol.
   Bind each approval to the exact call it was asked for. The SDK's own declarations say
   `requestState` round-trips through the client and must be treated as attacker-controlled, and
-  on the 2026-07-28 protocol a client can send `inputResponses` the server never asked for. So
+  a client can send `inputResponses` the server never asked for (on either protocol era: the SDK
+  reads them from any request's params). So
   pending approvals are kept in the proxy, bound to the exact tool and arguments, and used once;
   an answer to nothing pending is ignored. Block with `isError: true` when the client does not
   declare elicitation. The prompt shows the tool, the argument, each unproven value and where it
@@ -155,6 +157,6 @@ email server.
 | 2. Pass-through proxy            | done        | #7  |
 | 3. Core                          | done        | #8  |
 | 4. Policy configuration          | done        | #9  |
-| 5a. Interceptor and decision log | in review   | #10 |
-| 5b. Approvals                    | not started |     |
+| 5a. Interceptor and decision log | done        | #10 |
+| 5b. Approvals                    | in review   | #11 |
 | 6. Scenario, README and demo     | not started |     |

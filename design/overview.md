@@ -96,17 +96,23 @@ each `tools/call` the interceptor asks the core for a decision on every sink arg
 1. **Allow** when the value is proven trusted: declared by the host from the person's own request
    (vendor method `taintguard/declare_trusted`), on the policy's allowlist, or returned by a tool
    the policy marks as trusted.
-2. **Ask** when it is not proven trusted and the policy allows approval. The proxy puts the call
-   in front of the person through MCP elicitation. Accept forwards the call; decline or cancel
-   blocks it. Until approvals are built (piece 5b of the plan), an `ask` is blocked with a reason
-   saying it needs a person's approval.
-3. **Block** otherwise, or when the client does not support elicitation. The agent gets a tool
+2. **Ask** when it is not proven trusted and the policy allows approval. The proxy returns an
+   `input_required` result holding one form elicitation that shows the tool, the argument, each
+   unproven value and where it came from. The host asks the person and calls again with the
+   answer. Only an explicit yes forwards the call; a refusal always blocks it. The proxy keeps
+   each question it asked, bound to the exact tool and arguments, under an id no client can
+   guess, and lets one answer use it once. It decides the call afresh on every retry, so a yes
+   only settles a call that still needs approval. An approval covers that call alone: the value
+   does not become trusted.
+3. **Block** otherwise, or when the client cannot show a form, the arguments are too deep to tie
+   an approval to, or the prompt would be too long to show every value whole. The agent gets a tool
    result with `isError: true` and a reason, and the upstream tool is never called. A call to a
    tool that was not in the checked list, or one that carries an argument a sink tool does not
    declare, is blocked the same way.
 
-Every decision is written to the decision log, one JSON line each, on stderr or in a file. With a
-file, a call is logged before it is sent and a value before it is trusted; on stderr a failed
+Every decision is written to the decision log, one JSON line each, on stderr or in a file, and so
+is every question asked, answer received and question dropped. With a file, a call is logged
+before it is sent or asked about, and a value before it is trusted; on stderr a failed
 write is only noticed afterwards (see Known gaps).
 
 The proxy also stores untrusted outputs. Matching a blocked value against them does not decide
@@ -160,7 +166,27 @@ These are documented in the README as well as here.
 - **Side channels.** Which branch a plan takes, or how many calls it makes, can leak small amounts
   of information.
 - **Approval fatigue.** People who approve every prompt remove the protection. Prompts must be
-  rare and specific: the tool, the argument, the value and where it came from.
+  rare and specific: the tool, the argument, the value and where it came from. Since an approval
+  trusts nothing, the same value is asked about on every call that uses it.
+- **A host can approve for the person.** The proxy sees only the answer, not who gave it. A host
+  set to accept every elicitation, or one that fills the form itself, defeats the check. Claude
+  Code under `claude -p` cancels every elicitation, which fails closed; its interactive prompt has
+  not been checked.
+- **The person approves more than they see.** The prompt shows only the unproven values, to stay
+  short, but the approval forwards every argument of the call, such as an email body. The prompt
+  and the form say the other arguments are not shown.
+- **Some look-alikes are shown as they are.** A prompt escapes invisible and direction-changing
+  characters, but letters from other scripts (a Cyrillic `а` for a Latin `a`), combining marks
+  (an "é" written as "e" plus an accent), the braille blank U+2800 and U+FFFC are shown as they
+  are, so two values can look the same. The approval is bound to the exact value, so it cannot be
+  used for the other, but the person must read what they approve.
+- **On the 2025 protocol the SDK owns the round trip.** If the host answers the SDK's
+  `elicitation/create` with an error or a malformed answer, or the retries pass 8 rounds, the
+  host gets the SDK's own error text, not the proxy's reason. The upstream is not called, but the
+  log ends at `outcome: "asked"` and the question waits until it expires. The SDK offers no hook
+  to see this. Its wait for an answer is also 10 minutes, but counts from when it sends the
+  question and restarts on progress, so a late answer finds the question expired and the person
+  is asked again.
 - **Proxy mode depends on the host** to declare trusted values. Without that it stays safe but
   asks more often.
 - **The policy names arguments a tool declares.** An argument a tool takes without declaring it
@@ -201,6 +227,6 @@ These are documented in the README as well as here.
 ## Where we are
 
 The proxy checks one upstream server's tools against a policy at start-up and decides every tool
-call, over stdio, for hosts on either protocol era. It allows proven-trusted values, blocks the
-rest with a reason, and logs each decision. A call that the policy says to ask about is blocked
-for now; approvals come next, in `plans/2026-12-19-first-slice.md`.
+call, over stdio, for hosts on either protocol era. It allows proven-trusted values, asks the
+person through form elicitation when the policy says to, blocks the rest with a reason, and logs
+each decision. What comes next is in `plans/2026-12-19-first-slice.md`.

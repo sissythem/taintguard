@@ -2,8 +2,23 @@
 // the protocol. `design/decisions.md` ("the decision log") describes each line and why a failed
 // write stops the proxy.
 import { fstatSync, openSync, type Stats, statSync, writeSync } from "node:fs";
+import type { ApprovalAnswer } from "../core/approval-verdict.ts";
 import type { CallDecisionKind, CallFinding } from "../core/call-decision.ts";
 import type { ToolCall } from "../core/label.ts";
+import type { ApprovalClaim, DroppedApproval } from "../core/pending-approvals.ts";
+
+/** An approval as the log names it: its id and the call it was asked for. */
+export interface LoggedApproval {
+  readonly id: string;
+  readonly asked: ToolCall;
+}
+
+/**
+ * Why a call that needs approval was blocked without asking: the host did not declare that it can
+ * show a form, the arguments are too deep to bind an approval to, or the prompt would be too long
+ * to show whole.
+ */
+export type ApprovalProblem = "host-cannot-ask" | "unbindable" | "prompt-too-long";
 
 /** What one line of the log records. `kind` says which. */
 export type DecisionLogEntry =
@@ -19,12 +34,49 @@ export type DecisionLogEntry =
       readonly decision: CallDecisionKind;
       /**
        * `allowed`: the call is about to be sent upstream (the line is written first, so it says
-       * nothing of whether the upstream answered). `blocked`: it was never sent.
+       * nothing of whether the upstream answered). `blocked`: it was never sent. `asked`: the
+       * person is being asked to approve it.
        */
-      readonly outcome: "allowed" | "blocked";
+      readonly outcome: "allowed" | "blocked" | "asked";
       /** What the model was told, for a blocked call. */
       readonly reason?: string;
       readonly findings: readonly CallFinding[];
+      /**
+       * The approval asked for this call, or the one whose answer allowed or blocked it. An
+       * approved call names the call it was asked for, so the log traces it from ask to send.
+       */
+      readonly approval?: LoggedApproval;
+      readonly approvalProblem?: ApprovalProblem;
+    }
+  | {
+      readonly kind: "approval-answer";
+      /** The call the answer arrived with. */
+      readonly call: ToolCall;
+      /**
+       * The id the answer named. The client chose it, so it may name nothing; such an id is cut
+       * to its first `loggedIdLimit` characters.
+       */
+      readonly approval: string;
+      /** The full length of an id that was cut, in UTF-16 code units. */
+      readonly approvalLength?: number;
+      readonly answer: ApprovalAnswer;
+      /** What the id named: see `ApprovalClaim`. */
+      readonly named: ApprovalClaim["kind"];
+      /** The call the named approval was asked for, when it names one. */
+      readonly asked?: ToolCall;
+    }
+  | {
+      readonly kind: "approval-answers-unlogged";
+      /** The call the answers arrived with. */
+      readonly call: ToolCall;
+      /** How many more answers named nothing pending, beyond those logged one by one. */
+      readonly unknown: number;
+    }
+  | {
+      readonly kind: "approval-dropped";
+      readonly approval: string;
+      readonly asked: ToolCall;
+      readonly reason: DroppedApproval["reason"];
     }
   | { readonly kind: "declaration"; readonly values: readonly string[] }
   | { readonly kind: "dropped-output"; readonly call: ToolCall; readonly characters: number }

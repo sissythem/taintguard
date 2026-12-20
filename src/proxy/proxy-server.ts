@@ -1,5 +1,10 @@
 import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
 import {
+  hostCanAskPerson,
+  inputRequiredOptions,
+  readApprovalAnswers,
+} from "./approval-requests.ts";
+import {
   declareTrustedMethod,
   declareTrustedParams,
   declareTrustedResult,
@@ -9,8 +14,9 @@ import type { Interceptor } from "./interceptor.ts";
 
 /**
  * Builds the server the host talks to. `tools/list` answers from the tool list checked at
- * start-up, `tools/call` goes through the interceptor, and `taintguard/declare_trusted` records
- * the values the host declares.
+ * start-up, `tools/call` goes through the interceptor, with any approval answers it carries and
+ * whether the host can be asked, and `taintguard/declare_trusted` records the values the host
+ * declares.
  *
  * It uses the low-level `Server` because the proxy owns dispatch: the tools are the upstream's,
  * not registered here. The SDK parses each request with the protocol's own schemas before a
@@ -24,6 +30,7 @@ export function createProxyServer(
     // `Server` never infers capabilities from its handlers, so the tools capability is declared.
     capabilities: { tools: {} },
     instructions,
+    inputRequired: inputRequiredOptions,
   });
 
   // The whole list is one page. The proxy hands out no cursor, so a cursor from the host is not
@@ -38,7 +45,11 @@ export function createProxyServer(
     return { tools: [...interceptor.catalogue.tools] };
   });
   server.setRequestHandler("tools/call", (request, ctx) =>
-    interceptor.callTool(request.params.name, request.params.arguments ?? {}, ctx.mcpReq.signal),
+    interceptor.callTool(request.params.name, request.params.arguments ?? {}, {
+      signal: ctx.mcpReq.signal,
+      answers: readApprovalAnswers(ctx.mcpReq),
+      hostCanAsk: hostCanAskPerson(server, ctx),
+    }),
   );
   server.setRequestHandler(
     declareTrustedMethod,

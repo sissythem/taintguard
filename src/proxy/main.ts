@@ -4,6 +4,7 @@
 // The host talks MCP to this process over stdin and stdout, and the proxy talks MCP to the
 // upstream server it starts. stdout carries only protocol messages; everything else goes to
 // stderr, and the decision log goes to stderr or its file.
+import { randomUUID } from "node:crypto";
 import type { Client } from "@modelcontextprotocol/client";
 import type { StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -52,6 +53,7 @@ async function main(): Promise<void> {
       policyFile: options.policyFile,
       upstream,
       log,
+      approvalSources: { now: Date.now, newId: randomUUID },
     });
   });
   const downstream = serveStdio(() => createProxyServer(interceptor, upstream.getInstructions()));
