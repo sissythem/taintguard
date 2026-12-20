@@ -170,16 +170,18 @@ The README lists them too, more briefly.
   trusts nothing, the same value is asked about on every call that uses it.
 - **A host can approve for the person.** The proxy sees only the answer, not who gave it. A host
   set to accept every elicitation, or one that fills the form itself, defeats the check. Claude
-  Code under `claude -p` cancels every elicitation, which fails closed; its interactive prompt has
-  not been checked.
+  Code's `Elicitation` hook can do that: its hooks docs say a hook can accept, decline or cancel
+  a form with no dialog shown. Claude Code under `claude -p` cancels every elicitation, which
+  fails closed. Its interactive form was checked on 2026-12-20: only an accept with
+  `approve: true` sent the call (see `design/decisions.md`).
 - **The person approves more than they see.** The prompt shows only the unproven values, to stay
   short, but the approval forwards every argument of the call, such as an email body. The prompt
-  and the form say the other arguments are not shown.
+  says the other arguments are not shown.
 - **A host may cut what it shows.** Claude Code cuts each line of an elicitation form at the
   terminal's width, with "…". The prompt keeps its lines short and starts each value on its own
-  line, so a cut hides the explanation after a value first, but a value wider than the host's
-  window can still be cut, and the person approves a value they did not see whole. The approval
-  is still bound to the exact value.
+  line, so a cut falls on the words around a value, but a value wider than the host's window can
+  still be cut, and the person approves a value they did not see whole. The approval is still bound
+  to the exact value.
 - **Some look-alikes are shown as they are.** A prompt escapes invisible and direction-changing
   characters, but letters from other scripts (a Cyrillic `а` for a Latin `a`), combining marks
   (an "é" written as "e" plus an accent), the braille blank U+2800 and U+FFFC are shown as they

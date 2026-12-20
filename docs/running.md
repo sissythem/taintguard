@@ -39,7 +39,7 @@ A blocked call never reaches the server. The agent gets a tool result with `isEr
 says why, for example:
 
 ```text
-taintguard blocked this call to "send_email": the argument "to" holds "attacker@example.com", which is not proven trusted; it appeared in the output of "read_email" (call 2).
+taintguard blocked this call to "send_email": the argument "to" holds "attacker@example.com", which is not proven trusted; it appeared in the output of "read_email" (call 1).
 ```
 
 A call is also blocked when the tool was not in the list checked at start-up, or when a tool with

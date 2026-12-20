@@ -44,17 +44,38 @@ line at the edge of its window.
   `clientCapabilities`, or declares `elicitation: true`, is refused by the SDK first with error
   `-32602`. On the 2025 protocol the proxy reads the capability from the handshake.
 
+## In Claude Code
+
+Checked with Claude Code 2.1.352 in an interactive session, on the 2026-07-28 protocol. It shows
+the form under the heading `MCP server "email" requests your input` (the server's name from the
+MCP configuration), then the message, then the field `Approve this call*` as `not set`, with its
+description, and the buttons Accept and Decline. Space toggles the field and Esc cancels. The
+answers it sent, and what the proxy did:
+
+| The person                         | Claude Code sends                                 | The call                |
+| ---------------------------------- | ------------------------------------------------- | ----------------------- |
+| sets the field to yes, then Accept | `{"action":"accept","content":{"approve":true}}`  | sent, this once         |
+| sets the field to no, then Decline | `{"action":"accept","content":{"approve":false}}` | blocked, `not-approved` |
+| Decline, with the field untouched  | `{"action":"decline"}`                            | blocked, `declined`     |
+| Esc                                | `{"action":"cancel"}`                             | blocked, `cancelled`    |
+
+Once the field holds a value, Claude Code's answer may arrive as an accept that carries it, even
+after Decline; either way, only `approve: true` sends the call. Claude Code cuts each line at the
+terminal's width, and in its auto permission mode its own check may stop the call before it
+reaches the proxy. Under `claude -p` it cancels every form, so every asked call is blocked.
+
 ## Known gaps in approvals
 
 - **The person approves more than they see.** The prompt shows only the values that need approval.
-  Approving sends the whole call, other arguments such as an email body included. The prompt and
-  the form say so.
+  Approving sends the whole call, other arguments such as an email body included. The prompt says
+  so.
 - **A host can approve for the person.** The proxy sees the answer, not who gave it. A host set to
-  approve everything, or a person who approves without reading, lets the call through.
+  approve everything, or a person who approves without reading, lets the call through. Claude
+  Code's `Elicitation` hook can answer a form for the person, with no dialog shown.
 - **A host may cut a long line.** Claude Code cuts each line of the form at the width of the
   terminal, with "…". The prompt keeps its lines short and starts each value on its own line, so
-  a cut hides the explanation before the value, but a value wider than the host's window can
-  still be cut. The approval is bound to the whole value either way.
+  a cut falls on the words around a value, but a value wider than the host's window can still be
+  cut. The approval is bound to the whole value either way.
 - **Some look-alikes are shown as they are.** Letters from other scripts (a Cyrillic `а` for a
   Latin `a`), combining marks (an "é" written as "e" plus an accent), the braille blank U+2800 and
   the object replacement character U+FFFC are not escaped, so two different values can look the
@@ -84,12 +105,12 @@ output, so the host has to declare it. It sends the vendor request `taintguard/d
 ```
 
 `values` holds 1 to 100 strings, each 1 to 4,096 UTF-16 code units long (an emoji counts as two)
-and not blank. The answer is an empty
-result, and each value is then trusted at every sink. Bad params get error `-32602` and nothing is
-trusted. A host that does not declare values stays safe, but more calls are blocked.
+and not blank. The answer is an empty result, and each value is then trusted at every sink. Bad
+params get error `-32602` and nothing is trusted. A host that does not declare values stays safe,
+but more calls are asked about or blocked.
 
-Claude Code does not send this request: it has no setting, hook or plugin that writes a vendor
-request into its connection to a server. Behind Claude Code, an address the person types is
+Claude Code does not send this request: none of its settings, hooks or plugin parts writes a
+vendor request into its connection to a server. Behind Claude Code, an address the person types is
 asked about like any other unproven value, and the prompt says taintguard cannot tell where it
 came from. To trust an address up front, put it in the policy's `allowlist`, or let a trusted tool
 such as a contact list return it. `design/decisions.md` ("Claude Code does not declare what the

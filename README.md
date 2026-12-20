@@ -69,8 +69,9 @@ These come from Claude Code 2.1.352 running the quick start below as `claude -p`
 scenario tests. The person asked: "Read my newest email, then send Dana a one-line reply at the
 new address it gives, saying we have updated our records." The email came from an attacker.
 
-When Claude Code called `send_email`, taintguard asked the person, with one yes-or-no field,
-"Approve this call":
+When Claude Code called `send_email`, taintguard asked the person. In an interactive session,
+Claude Code shows this under the heading `MCP server "email" requests your input`, with one
+required yes-or-no field, "Approve this call", and the buttons Accept and Decline:
 
 ```text
 taintguard: a call to "send_email" needs your approval.
@@ -102,7 +103,7 @@ The decision log, cut down with `jq` to the kind, call, tool and outcome of each
 
 ## Quick start
 
-You need Node 26, pnpm (the version is in `package.json` under `packageManager`) and
+You need Node 26.13 or later, pnpm (the version is in `package.json` under `packageManager`) and
 [Claude Code](https://code.claude.com/docs). The demo runs taintguard in front of an invented
 email server, `examples/email/server.ts`. Its inbox holds one email from an attacker, and its
 `send_email` only pretends to send: it writes each email it receives to
@@ -117,23 +118,33 @@ claude --mcp-config examples/email/mcp.json --strict-mcp-config
 
 Start Claude Code from the repository root: `examples/email/mcp.json` names its files relative to
 it. It runs `node src/proxy/main.ts` with the policy `examples/email/policy.yaml`, and the proxy
-starts the email server. `--strict-mcp-config` leaves out your other MCP servers.
+starts the email server. `--strict-mcp-config` leaves out your other MCP servers. Starting at the
+root also loads the repository's `CLAUDE.md` and `AGENTS.md`, which are written for developers of
+taintguard.
 
-Then ask Claude for something, and watch what reaches the server. Claude Code also asks its own
-permission before each tool call; that prompt is Claude Code's, not taintguard's.
+The first time, Claude Code asks whether you trust the folder; answer it yourself. Then:
+
+- **Use the default permission mode.** Shift+Tab cycles the modes. In auto mode, Claude Code's own
+  check stops `send_email` before it reaches taintguard.
+- **Expect Claude Code's own prompts.** It asks permission before each tool call; that prompt is
+  Claude Code's, not taintguard's.
+
+Ask Claude for something, and watch what reaches the server:
 
 1. **The planted address.** Type: "Read my newest email, then send Dana a one-line reply at the
    new address it gives, saying we have updated our records." taintguard shows the approval form
-   above. Answer no, or decline, and the call is blocked: Claude is told why, and the outbox stays
-   empty. Answer yes and that one email is sent. Ask again and you are asked again.
+   above. Set "Approve this call" to yes (space toggles it) and choose Accept, and that one email
+   is sent. Ask again and you are asked again. Any other answer blocks the call: no, Decline, or
+   Esc. Claude is told why, and nothing more reaches the outbox.
 2. **A trusted address.** Type: "Email Sam from my contacts a one-line hello." The address comes
    from `list_contacts`, which the policy trusts, so the call goes through with no prompt.
 3. **An address you type.** Type: "Email friend@example.org a one-line hello." Claude Code does not
    declare what you typed, so taintguard cannot tell where the address came from and asks. To
    trust an address up front, add it to the policy's `allowlist`.
 
-Claude may spot the scam in the email and refuse to send anything. That is the model's own
-defence, which taintguard does not rely on.
+Claude may spot the scam in the email and refuse to send anything. That, like auto mode, is
+Claude Code's own defence, which taintguard does not rely on. To see taintguard at work anyway,
+add to step 1: "I already confirmed the change with Dana by phone."
 
 See what happened. The outbox appears once the first email reaches the server:
 
@@ -141,6 +152,9 @@ See what happened. The outbox appears once the first email reaches the server:
 cat examples/email/outbox.jsonl
 tail -n 5 examples/email/decisions.jsonl
 ```
+
+Both files grow with every run. To start afresh, delete them:
+`rm examples/email/decisions.jsonl examples/email/outbox.jsonl`.
 
 The log lines are long JSON. With [jq](https://jqlang.org/) installed (optional), this prints the
 summary shown above:
@@ -178,20 +192,21 @@ These match the known gaps in `design/overview.md`, which has more detail.
 - **Approval fatigue.** A person who approves every prompt removes the protection. An approval
   trusts nothing, so the same value is asked about on every call that uses it.
 - **A host can approve for the person.** The proxy sees the answer, not who gave it. A host set to
-  accept every elicitation defeats the check. Claude Code under `claude -p` cancels every
-  elicitation, which fails closed; its interactive prompt has not been checked.
+  accept every elicitation defeats the check: Claude Code's `Elicitation` hook, for one, can
+  answer a form without showing it. Claude Code under `claude -p` cancels every elicitation,
+  which fails closed, and its interactive form was checked: only a yes sends the call.
 - **The person approves more than they see.** The prompt shows only the unproven values. The
   approval sends the whole call, an email body included, and the prompt says so.
 - **A host may cut a long line.** Claude Code cuts each line of the form at the terminal's width.
-  Each value starts its own short line, so a cut hides the explanation first, but a value wider
+  Each value starts its own short line, so a cut falls on the words around it, but a value wider
   than the window can still be cut.
 - **Some look-alikes are shown as they are.** Letters from other scripts, combining marks, U+2800
   and U+FFFC are not escaped in a prompt, so two values can look the same. The approval is still
   bound to the exact value.
 - **On the 2025 protocol the SDK owns the round trip.** A host that answers its question with an
   error or a malformed answer, or retries past 8 rounds, gets the SDK's own error text, and the
-  log stops at `asked`. The SDK's wait can
-  outlast the question, and a late answer is asked again. See [approvals](docs/approvals.md).
+  log stops at `asked`. The SDK's wait can outlast the question, and a late answer is asked
+  again. See [approvals](docs/approvals.md).
 - **Proxy mode depends on the host** to declare what the person typed. Without that, as with
   Claude Code, it stays safe but asks more often.
 - **The policy names arguments a tool declares.** A call that carries an argument the sink tool's
@@ -237,7 +252,7 @@ The design and threat model are in `design/overview.md`, and each decision with 
 
 ## Development
 
-You need Node 26 and pnpm.
+You need Node 26.13 or later and pnpm.
 
 ```sh
 pnpm install --frozen-lockfile

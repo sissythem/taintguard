@@ -6,12 +6,12 @@ stderr, or to a file with `--decision-log <file>` (see [running the proxy](runni
 One JSON line per decision, each with `time` and `kind`:
 
 - `started`: the policy file and how many tools and allowlist values it covers;
-- `call`: the call number and tool, `allow`, `ask` or `block`, the `outcome` (`allowed`, written
-  just before the call is sent, `asked`, written before the person is asked, or `blocked`), the
-  reason the agent was told, and each value checked with its label. The arguments are those the
-  SDK parsed: a top-level `__proto__` key is dropped before the proxy sees it. A call that was
-  asked, or approved or refused by an answer, has `approval`: its `id` and the call it was `asked`
-  for. A call blocked before anyone was asked has `approvalProblem`: `host-cannot-ask`,
+- `call`: the call number and tool, the `decision` (`allow`, `ask` or `block`), the `outcome`
+  (`allowed`, written just before the call is sent, `asked`, written before the person is asked, or
+  `blocked`), the reason the agent was told, and each value checked with its label. The arguments
+  are those the SDK parsed: a top-level `__proto__` key is dropped before the proxy sees it. A call
+  that was asked, or approved or refused by an answer, has `approval`: its `id` and the call it was
+  `asked` for. A call blocked before anyone was asked has `approvalProblem`: `host-cannot-ask`,
   `unbindable` (arguments too deep to tie an approval to) or `prompt-too-long`;
 - `approval-answer`: an answer a call carried, before it is acted on: the `call` that carried it,
   the `approval` id, the `answer` (`approved`, `not-approved`, `declined`, `cancelled` or

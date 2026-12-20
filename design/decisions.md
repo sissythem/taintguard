@@ -742,7 +742,16 @@ entry).
 The configuration names paths relative to the repository root. Claude Code starts a stdio server
 in the directory it was started in: checked with Claude Code 2.1.352, run as `claude -p` from the
 root, where the decision log and outbox appeared under `examples/email/`. Its MCP docs do not say
-so, so the README says to start Claude Code from the root.
+so, and advise against relying on the working directory: a server should read
+`CLAUDE_PROJECT_DIR`, which Claude Code sets in the server's own environment. That variable cannot
+be used in the configuration's arguments. Claude Code expands `${VAR}` there from its own
+environment, where `CLAUDE_PROJECT_DIR` is not set: a `claude -p` run from another directory, with
+every path written as `${CLAUDE_PROJECT_DIR}/...`, failed to connect to the server. The docs'
+`${CLAUDE_PROJECT_DIR:-.}` falls back to the working directory, which gains nothing. A plugin's
+MCP configuration does get it substituted, but packing the demo as a plugin is more than it
+needs, and reading the variable inside the proxy would tie the proxy to one host. So the README
+says to start Claude Code from the repository root. For a demo that is a fair price, and a person
+who installs taintguard for real writes absolute paths in their own configuration.
 
 **Rules out:** a project-level `.mcp.json`, which would load the demo into every Claude Code
 session opened in the repository, and replacing the mock upstream with the email server.
@@ -760,10 +769,21 @@ scenario tests send `taintguard/declare_trusted` from an SDK client to prove the
 An address the person uses often belongs in the policy's `allowlist`, or comes from a trusted
 tool such as `list_contacts`.
 
+Plugins add nothing here: a Claude Code plugin bundles parts Claude Code already has (skills,
+agents, hooks, MCP and LSP servers, monitors and the like), and its plugin reference lists none
+that writes into Claude Code's connection to a server.
+
 **Rules out, for now:** a hook of type `mcp_tool` on `UserPromptSubmit`, which Claude Code's hook
-docs describe as calling a tool on a configured server. The proxy would have to offer declaring as
-a tool, and the model can call any listed tool, so an injected email could declare the attacker's
-address. The hook also passes the whole prompt, not the values in it. Neither is safe without a new
+docs describe as calling a tool on a configured server. Two things make it unsafe:
+
+- The prompt the hook receives is not only what the person typed. Its docs say pasted content
+  arrives expanded in place, so an address pasted in from an email would be declared trusted, and
+  the attacker's address would pass.
+- The proxy would have to offer declaring as a tool. The model could then call it too, unless a
+  deny rule withholds it, and the hook docs do not say that a hook's own call respects deny rules.
+  An injected email could then declare the attacker's address.
+
+The hook also passes the whole prompt, not the values in it. None of this is safe without a new
 design, which this slice does not add.
 
 ## 2026-12-20: the README shows the project; the reference lives in `docs/`
