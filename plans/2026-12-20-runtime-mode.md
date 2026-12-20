@@ -16,6 +16,8 @@ builds a first version of it.
 - Every value carries its label; each tool call is decided by the same core and policy file as
   proxy mode.
 - A value the person typed in the request reaches a sink without an approval prompt.
+- Text the person brings from elsewhere (a pasted email, a saved web page) goes in as an
+  attachment: only the reader sees it, and what it yields is labelled untrusted.
 - Scenario tests on the example email server, with scripted models, run in CI.
 
 ## Not doing
@@ -51,6 +53,8 @@ Dated entries in `design/decisions.md`:
   decides on those labels rather than looking values up.
 - **A literal is trusted only when the person's request contains it whole.** The request is
   trusted, like the person.
+- **Text the person attaches is untrusted.** `--attach <file>` gives untrusted text a way in
+  that skips the request: the planner sees each attachment's name and size, never its text.
 - **A trusted tool's result is trusted only when every argument of its call was.**
 - **No re-planning after the first tool call.** The planner retries up to 3 times on a plan the
   checker refuses, since that error holds only trusted text.
@@ -64,10 +68,10 @@ Each piece is one pull request that leaves `main` working.
 ### 1. Plan format and planner (riskiest, so first)
 
 - **Changes:** `src/runtime/plan.ts`: the zod schema and `checkPlan`. A step is a `call` (tool,
-  arguments) or a `read` (an earlier call's result, a question, and named fields of type string,
-  number, boolean or string list). An argument is a literal or a reference to a read's field; a
+  arguments) or a `read` (an earlier call's result or an attachment, a question, and named fields
+  of type string, number, boolean or string list). An argument is a literal or a reference to a read's field; a
   call's raw result feeds only a read. The plan names the fields shown to the person.
-  `checkPlan` refuses unknown tools and arguments, missing required arguments, a field of the
+  `checkPlan` refuses unknown tools, arguments and attachments, missing required arguments, a field of the
   wrong type, forward references and more than 20 steps. Only tools whose arguments are all
   strings, numbers or booleans are offered to the planner. `src/runtime/planner.ts`: a
   `Planner` interface and its Claude adapter. Add `@anthropic-ai/sdk`.
@@ -79,7 +83,8 @@ Each piece is one pull request that leaves `main` working.
 
 - **Changes:** the core decides a call on arguments that carry their labels; the proxy builds them
   from the store, so equal strings with different labels can never stand in for each other. A
-  `request` trust reason, and `labelLiteral(request, value)`.
+  `request` trust reason, an `attachment` untrusted origin (by name), and
+  `labelLiteral(request, value)`.
 - **Done when:** the proxy's tests pass unchanged, and core tests cover a literal in, partly in
   and not in the request, and a blank one.
 
@@ -87,7 +92,8 @@ Each piece is one pull request that leaves `main` working.
 
 - **Changes:** `src/runtime/interpreter.ts` runs a checked plan through `ToolRunner`, `Reader` and
   `Approver` interfaces. A call's result is untrusted from that call, or for a trusted tool takes
-  its reason combined with its arguments' labels; a read's fields take its input's label. A block,
+  its reason combined with its arguments' labels; a read's fields take its input's label, and a read of an attachment is untrusted from that
+  attachment. A block,
   a refusal, a tool error or a reader without enough information ends the run. Limits on the text
   a read sends and the values it returns.
 - **Done when:** tests with fakes show an allowed call, an ask (approved and declined), a block
@@ -104,14 +110,17 @@ Each piece is one pull request that leaves `main` working.
 
 ### 5. Command line, with scenario tests
 
-- **Changes:** `node src/runtime/main.ts --policy <file> --request <text> [--decision-log <file>]
-  [--model <id>] -- <upstream command>`, reusing the proxy's upstream, tool list, policy check and
-  log, with `plan` and `read` log entries. Shown values and prompts go through `showText`.
+- **Changes:** `node src/runtime/main.ts --policy <file> --request <text> [--attach <file>]...
+  [--decision-log <file>] [--model <id>] -- <upstream command>`. Attachments are read as UTF-8
+  text before the run starts, under the reader's size limit; a missing or unreadable file stops
+  the run before the planner is called. It reuses the proxy's upstream, tool list, policy check
+  and log, with `plan` and `read` log entries. Shown values and prompts go through `showText`.
   `test/scenario/runtime-email.test.ts` and `docs/runtime.md`.
 - **Done when:** over stdio with scripted models: sending to an address the request typed is
   allowed unasked; replying to the sender asks, naming `read_email`; a fooled reader's
-  `attacker@example.com` asks; the planner's input holds no email text and it is not called after
-  the first step. Start-up refusals exit as the proxy's do.
+  `attacker@example.com` asks; an attached email whose text names `attacker@example.com` asks,
+  and the prompt names the attachment; the planner's input holds no email or attachment text,
+  and it is not called after the first step. Start-up refusals exit as the proxy's do.
 
 ### 6. README and a real run
 
@@ -124,8 +133,9 @@ Each piece is one pull request that leaves `main` working.
 - The reader can return the attacker's address as the sender. It stays untrusted, so the sink
   asks, and the prompt says it came from `read_email`.
 - The request is trusted whole: "do not write to x@example.org" makes that address trusted if
-  the planner uses it, and untrusted text pasted into a request is trusted. `docs/runtime.md`
-  says so.
+  the planner uses it. Untrusted text pasted into the request instead of attached is trusted
+  too; `--attach` is the safe way in, and `docs/runtime.md` and `--help` say to use it for
+  anything the person did not write.
 - Tool definitions reach the planner, so they are trusted as the request is. The list is checked
   once at start.
 - A `trustedTools` entry must vouch for the tool's output, not only its safety: `read_email` called
