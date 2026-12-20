@@ -154,12 +154,12 @@ example email server in `examples/email/`.
 
 ## Current state
 
-| Piece                            | State     | PR  |
-| -------------------------------- | --------- | --- |
-| 1. Tooling                       | done      | #4  |
-| 2. Pass-through proxy            | done      | #7  |
-| 3. Core                          | done      | #8  |
-| 4. Policy configuration          | done      | #9  |
-| 5a. Interceptor and decision log | done      | #10 |
-| 5b. Approvals                    | done      | #11 |
-| 6. Scenario, README and demo     | in review | #12 |
+| Piece                            | State | PR  |
+| -------------------------------- | ----- | --- |
+| 1. Tooling                       | done  | #4  |
+| 2. Pass-through proxy            | done  | #7  |
+| 3. Core                          | done  | #8  |
+| 4. Policy configuration          | done  | #9  |
+| 5a. Interceptor and decision log | done  | #10 |
+| 5b. Approvals                    | done  | #11 |
+| 6. Scenario, README and demo     | done  | #12 |

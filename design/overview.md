@@ -1,8 +1,9 @@
 # taintguard overview
 
 What taintguard is, why it exists, how its parts fit, and where it stands. Read this before any
-other doc. Decisions and their reasons are in `design/decisions.md`; the first build is planned in
-`plans/2026-12-19-first-slice.md`.
+other doc. Decisions and their reasons are in `design/decisions.md`. The first build (the core and
+proxy mode) is in `plans/2026-12-19-first-slice.md`; runtime mode is planned in
+`plans/2026-12-20-runtime-mode.md`.
 
 ## What it is
 
@@ -130,7 +131,7 @@ friction, not safety: a host that does not declare trusted values causes more ap
 ```mermaid
 flowchart LR
   U[Person's request] --> PL[Planner model]
-  PL -- plan: a small program of tool calls --> IN[Interpreter]
+  PL -- plan: a list of tool calls and reads --> IN[Interpreter]
   IN --> C[Core: labels and policy]
   IN --> T[Tools]
   T -- untrusted output --> QR[Quarantined reader model]
@@ -138,8 +139,9 @@ flowchart LR
 ```
 
 - **Planner:** a model that sees only the person's request and the tool definitions, and writes
-  the plan as a small restricted program of tool calls. It never reads untrusted text, so
-  injected instructions cannot change the control flow.
+  the plan as a flat list of steps: tool calls, and reads that ask the reader for typed values.
+  It never reads untrusted text, so injected instructions cannot change which tools are called.
+  The plan has no loops or branches (see `design/decisions.md`).
 - **Interpreter:** runs the plan, keeps a label on every value, and asks the core for a decision
   before each tool call.
 - **Quarantined reader:** the only part that reads untrusted content. It cannot call tools, and
@@ -163,8 +165,8 @@ The README lists them too, more briefly.
   show the value's source.
 - **Less flexible than a free-running agent.** A plan written up front cannot adapt the way a
   normal loop does, and the CaMeL paper reports lower task success than an unprotected agent.
-- **Side channels.** Which branch a plan takes, or how many calls it makes, can leak small amounts
-  of information.
+- **Side channels.** Whether a run stops, and at which step, can leak small amounts of
+  information about the untrusted data it read.
 - **Approval fatigue.** People who approve every prompt remove the protection. Prompts must be
   rare and specific: the tool, the argument, the value and where it came from. Since an approval
   trusts nothing, the same value is asked about on every call that uses it.
@@ -224,7 +226,7 @@ The README lists them too, more briefly.
 ## Where it goes next
 
 1. The first slice: the core and a fail-closed proxy (`plans/2026-12-19-first-slice.md`).
-2. Runtime mode: planner, interpreter and quarantined reader, in its own plan.
+2. Runtime mode: planner, interpreter and quarantined reader (`plans/2026-12-20-runtime-mode.md`).
 3. A small policy language (for example "untrusted data may reach `summary` but not `to`").
 4. OpenTelemetry spans for each decision, beside the agent's own traces.
 5. An attack suite of hostile documents (emails, PDFs, web pages) run in CI for both modes,
@@ -239,4 +241,4 @@ start-up and decides every tool call, over stdio, for hosts on either protocol e
 proven-trusted values, asks the person through form elicitation when the policy says to, blocks
 the rest with a reason, and logs each decision. The README's quick start runs it under Claude Code
 in front of an invented email server (`examples/email/`), and the scenario tests run the same
-story. Runtime mode is next, in its own plan.
+story. Runtime mode is next, planned in `plans/2026-12-20-runtime-mode.md`.
