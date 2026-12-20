@@ -781,3 +781,72 @@ documentation of the project for its users, which is what this is. The examples 
 looks like" are copied from a `claude -p` run and the scenario tests, not written by hand.
 
 **Rules out:** a docs site for now, and design notes in `docs/`.
+
+## 2026-12-20: Claude Code's interactive form: what it shows and what it sends
+
+**Found:** Claude Code 2.1.352, interactive, in its default permission mode, on protocol
+2026-07-28, in front of the proxy and the example email server. A person ran it while a recorder
+between Claude Code and the proxy kept every line.
+
+- **What it shows:** a form headed `MCP server "email" requests your input`, then the prompt
+  message, then the field `Approve this call*` showing `not set` (the field is required), with its
+  description under it, and two buttons, Accept and Decline. The arrow keys move between them,
+  space toggles the field, backspace unsets it and Esc cancels.
+- **What it sends:** each answer comes back as `inputResponses` on a retried `tools/call`, keyed by
+  the proxy's approval id. The request's `_meta` holds `claudecode/toolUseId`,
+  `io.modelcontextprotocol/clientCapabilities`, `io.modelcontextprotocol/clientInfo`,
+  `io.modelcontextprotocol/protocolVersion` and `progressToken`.
+  - Field set to yes, then Accept: `{"action":"accept","content":{"approve":true}}`. The proxy
+    sent that one call, and the next identical call was asked about again.
+  - Field set to no: `{"action":"accept","content":{"approve":false}}`, blocked as
+    `not-approved`. The person chose Decline after setting the field, and which control sent this
+    was not established: once the field holds a value, Claude Code's answer may arrive as an
+    accept carrying it.
+  - Decline with the field untouched: `{"action":"decline"}`, blocked as `declined`.
+  - Esc: `{"action":"cancel"}`, blocked as `cancelled`.
+
+  Every answer but an explicit yes blocked the call, and the outbox held exactly one email.
+- **It cuts long lines:** every line of the form is cut at the terminal's width with "…". In a
+  terminal about 120 columns wide, the prompt's last line ended "Its other arguments are…" and
+  the field's description "Its other arguments…".
+- **Auto mode stops the call first:** in Claude Code's auto permission mode, its own check flagged
+  the untrusted content in the tool result and stopped `send_email` before it reached the proxy.
+
+**Not checked:** the 2025 protocol in an interactive session, URL-mode elicitation, and hosts
+other than Claude Code.
+
+**So:** the proxy's reading of answers holds for Claude Code as it is: only
+`accept` with `approve: true` sends a call. The prompt is laid out for a host that cuts lines (see
+the next entry). A host can still answer for the person: Claude Code's `Elicitation` hook can
+accept, decline or cancel a request with no dialog shown, as its hooks docs describe. The quick
+start asks for the default permission mode, since auto mode stops the demo before taintguard
+sees the call.
+
+To repeat the check, put a small recorder in front of the proxy in an MCP config (a script that
+starts the proxy, copies each line in both directions to it, and appends each to a file), start
+`claude --mcp-config <file> --strict-mcp-config` from the repository root, ask for the reply in
+the quick start, and answer the form once with each control.
+
+## 2026-12-20: a prompt puts each value at the start of its own short line
+
+**Chosen:** the approval prompt is laid out in short lines. The first names the tool. Each
+unproven value then starts its own line, quoted (a number or boolean as it is), and the next line,
+indented, says where it sits in the call and where it came from. The closing sentence is three
+lines: "Approve only if you meant this call to be made with these values.", "Its other arguments
+are not shown." and "It covers this one call." The form's field description is shortened to "Yes
+sends this one call. No blocks it.", since the message already says the other arguments are not
+shown. When the values are short, no line is longer than 72 characters. This replaces the layout
+in "a prompt shows every value whole, with unclear characters escaped" above, where each value sat
+inside a sentence on one long line; the rest of that entry (escaping, no cutting, the 2,000
+character limit) stands.
+
+**Why:** Claude Code's interactive form cuts every line at the terminal's width with "…" (see
+"Claude Code's interactive form" above). In a terminal about 120 columns wide, the old prompt's
+last line ended "Its other arguments are…", and a value late in a long line could have been cut
+the same way. A value at the start of a short line is the last thing a cut reaches.
+
+**Rules out:** wrapping lines inside a value. A break inside a value would be a character the
+person might read as part of it.
+
+**Known gaps:** a value wider than the host's window can still be cut by the host, and the proxy
+cannot know the width. See Known gaps in `design/overview.md`.

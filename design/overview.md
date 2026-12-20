@@ -175,6 +175,11 @@ The README lists them too, more briefly.
 - **The person approves more than they see.** The prompt shows only the unproven values, to stay
   short, but the approval forwards every argument of the call, such as an email body. The prompt
   and the form say the other arguments are not shown.
+- **A host may cut what it shows.** Claude Code cuts each line of an elicitation form at the
+  terminal's width, with "…". The prompt keeps its lines short and starts each value on its own
+  line, so a cut hides the explanation after a value first, but a value wider than the host's
+  window can still be cut, and the person approves a value they did not see whole. The approval
+  is still bound to the exact value.
 - **Some look-alikes are shown as they are.** A prompt escapes invisible and direction-changing
   characters, but letters from other scripts (a Cyrillic `а` for a Latin `a`), combining marks
   (an "é" written as "e" plus an accent), the braille blank U+2800 and U+FFFC are shown as they

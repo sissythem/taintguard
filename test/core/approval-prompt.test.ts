@@ -24,11 +24,37 @@ describe("approvalPrompt", () => {
       kind: "shown",
       message: [
         'taintguard: a call to "send_message" needs your approval.',
-        '- The value at "cc[0]" holds "attacker@example.com"; it came from the output of "read_inbox".',
-        '- The value at "cc[1]" holds "spy@example.net"; taintguard cannot tell where it came from.',
-        "Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.",
+        '- "attacker@example.com"',
+        '  is the value at "cc[0]"; it came from the output of "read_inbox".',
+        '- "spy@example.net"',
+        '  is the value at "cc[1]"; taintguard cannot tell where it came from.',
+        "Approve only if you meant this call to be made with these values.",
+        "Its other arguments are not shown.",
+        "It covers this one call.",
       ].join("\n"),
     });
+  });
+
+  it("names a number and a key, with the value first on its line", () => {
+    const prompt = approvalPrompt("send_message", askAbout({ "spy@example.net": 12345 }));
+
+    expect(prompt.kind === "shown" && prompt.message.split("\n").slice(1, 5)).toEqual([
+      '- "spy@example.net"',
+      '  is a key at "cc.spy@example.net"; taintguard cannot tell where it came from.',
+      "- 12345",
+      '  is a number at "cc.spy@example.net"; taintguard cannot tell where it came from.',
+    ]);
+  });
+
+  // A host may cut a long line at the edge of its window, so the prompt keeps every line short
+  // enough for a narrow one, and a value always starts its line, so a cut can only hide the words
+  // after it.
+  it("keeps every line within 72 characters when the values are short", () => {
+    const prompt = approvalPrompt("send_message", askAbout("attacker@example.com"));
+
+    const lines = prompt.kind === "shown" ? prompt.message.split("\n") : [];
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.filter((line) => line.length > 72)).toEqual([]);
   });
 
   it("shows invisible and direction-changing characters as escapes", () => {

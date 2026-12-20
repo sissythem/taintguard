@@ -74,8 +74,11 @@ When Claude Code called `send_email`, taintguard asked the person, with one yes-
 
 ```text
 taintguard: a call to "send_email" needs your approval.
-- The argument "to" holds "attacker@example.com"; it came from the output of "read_email".
-Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.
+- "attacker@example.com"
+  is in the argument "to"; it came from the output of "read_email".
+Approve only if you meant this call to be made with these values.
+Its other arguments are not shown.
+It covers this one call.
 ```
 
 Under `claude -p` there is no person to ask, so Claude Code cancelled the form, and the proxy
@@ -179,6 +182,9 @@ These match the known gaps in `design/overview.md`, which has more detail.
   elicitation, which fails closed; its interactive prompt has not been checked.
 - **The person approves more than they see.** The prompt shows only the unproven values. The
   approval sends the whole call, an email body included, and the prompt says so.
+- **A host may cut a long line.** Claude Code cuts each line of the form at the terminal's width.
+  Each value starts its own short line, so a cut hides the explanation first, but a value wider
+  than the window can still be cut.
 - **Some look-alikes are shown as they are.** Letters from other scripts, combining marks, U+2800
   and U+FFFC are not escaped in a prompt, so two values can look the same. The approval is still
   bound to the exact value.

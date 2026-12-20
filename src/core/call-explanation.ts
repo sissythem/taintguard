@@ -15,73 +15,91 @@ const quotedValueLimit = 80;
 /** Writes a value, a key or a name as the reader should see it. */
 type Quote = (value: string) => string;
 
-/**
- * How sentences are worded for one reader. The model gets block reasons that name each call by
- * its number, as the log does, and cut long values. A person being asked gets every value whole
- * and plain words about where it came from.
- */
-interface Wording {
-  readonly quote: Quote;
-  readonly unproven: (where: string, value: string, leaf: UnprovenLeaf) => string;
-}
-
-const forModel: Wording = {
-  quote: quoteCut,
-  unproven: (where, value, leaf) => {
-    const origins = leaf.label.origins.map(describeOriginForModel).join(" and ");
-    return `${where} holds ${value}, which is not proven trusted; ${origins}`;
-  },
-};
-
-const forPerson: Wording = {
-  quote: showText,
-  unproven: (where, value, leaf) => `${where} holds ${value}; ${describeOriginsForPerson(leaf)}`,
-};
+/** The findings that are not about a sink argument's values. */
+type OtherFinding = Exclude<CallFinding, { readonly kind: "argument" }>;
 
 /**
  * One sentence for each finding that stops the call: every unproven string, every undeclared or
- * unchecked argument, or the unlisted tool. An allowed finding needs no explanation. A long value
- * is cut short, for a block reason the model reads.
+ * unchecked argument, or the unlisted tool. An allowed finding needs no explanation. The model
+ * gets each call named by its number, as the log does, and a long value cut short.
  */
 export function explainFindings(decision: CallDecision): string[] {
-  return decision.findings.flatMap((finding) => explainFinding(finding, forModel));
+  return decision.findings.flatMap((finding) => {
+    if (finding.kind !== "argument") {
+      return [explainOtherFinding(finding, quoteCut)];
+    }
+    if (finding.decision.kind === "allow") {
+      return [];
+    }
+    const { argument } = finding.decision.sink;
+    return finding.decision.unproven.map((leaf) => explainUnprovenToModel(argument, leaf));
+  });
 }
 
 /**
- * The same findings for an approval prompt: every value quoted whole, because a person must see
- * all of a value before approving it, and where it came from in plain words, with no call numbers.
+ * The same findings laid out for an approval prompt, as lines. Every value is quoted whole,
+ * because a person must see all of a value before approving it, and starts its own line, with
+ * where it sits and where it came from on the next. A host that cuts long lines at the edge of
+ * its window then cuts the explanation, not the value. Where a value came from is in plain words,
+ * with no call numbers.
  */
 export function explainFindingsToPerson(decision: CallDecision): string[] {
-  return decision.findings.flatMap((finding) => explainFinding(finding, forPerson));
+  return decision.findings.flatMap((finding) => {
+    if (finding.kind !== "argument") {
+      return [`- ${capitalise(explainOtherFinding(finding, showText))}.`];
+    }
+    if (finding.decision.kind === "allow") {
+      return [];
+    }
+    const { argument } = finding.decision.sink;
+    return finding.decision.unproven.flatMap((leaf) => [
+      `- ${valueForPerson(leaf)}`,
+      `  ${placeForPerson(argument, leaf)}; ${describeOriginsForPerson(leaf)}.`,
+    ]);
+  });
 }
 
-function explainFinding(finding: CallFinding, wording: Wording): string[] {
-  const { quote } = wording;
+function explainOtherFinding(finding: OtherFinding, quote: Quote): string {
   switch (finding.kind) {
-    case "argument":
-      return finding.decision.kind === "allow"
-        ? []
-        : finding.decision.unproven.map((leaf) =>
-            explainUnproven(finding.decision.sink.argument, leaf, wording),
-          );
     case "undeclared-argument":
-      return [
-        `the argument ${quote(finding.argument)} is not in the tool's input schema, so taintguard cannot check it`,
-      ];
+      return `the argument ${quote(finding.argument)} is not in the tool's input schema, so taintguard cannot check it`;
     case "undecidable-argument":
-      return [
-        `the argument ${quote(finding.sink.argument)} could not be checked (${finding.problem})`,
-      ];
+      return `the argument ${quote(finding.sink.argument)} could not be checked (${finding.problem})`;
     case "unlisted-tool":
-      return [
-        `the tool ${quote(finding.tool)} was not in the upstream server's tool list when taintguard started, so no policy covers it`,
-      ];
+      return `the tool ${quote(finding.tool)} was not in the upstream server's tool list when taintguard started, so no policy covers it`;
   }
 }
 
-function explainUnproven(argument: string, leaf: UnprovenLeaf, wording: Wording): string {
-  const where = describeLeaf(argument, leaf, wording.quote);
-  return wording.unproven(where, describeValue(leaf, wording.quote), leaf);
+function explainUnprovenToModel(argument: string, leaf: UnprovenLeaf): string {
+  const where = describeLeaf(argument, leaf, quoteCut);
+  const origins = leaf.label.origins.map(describeOriginForModel).join(" and ");
+  return `${where} holds ${describeValue(leaf, quoteCut)}, which is not proven trusted; ${origins}`;
+}
+
+/** A string is quoted; a number or boolean is written as it is, and named on the next line. */
+function valueForPerson(leaf: UnprovenLeaf): string {
+  return leaf.scalar === undefined ? showText(leaf.value) : leaf.value;
+}
+
+/** Where a value sits in the call, for the line after it, such as `is in the argument "to"`. */
+function placeForPerson(argument: string, leaf: UnprovenLeaf): string {
+  const path = formatPath(leaf.path);
+  if (path === "") {
+    const scalar = leaf.scalar === undefined ? "" : ` a ${leaf.scalar}`;
+    return `is${scalar} in the argument ${showText(argument)}`;
+  }
+  return `is ${nestedLeafNoun(leaf)} at ${showText(`${argument}${path}`)}`;
+}
+
+function nestedLeafNoun(leaf: UnprovenLeaf): string {
+  if (leaf.part === "key") {
+    return "a key";
+  }
+  return leaf.scalar === undefined ? "the value" : `a ${leaf.scalar}`;
+}
+
+function capitalise(sentence: string): string {
+  return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`;
 }
 
 /** A string is quoted; a number or boolean is named, so `12345` is not read as `"12345"`. */

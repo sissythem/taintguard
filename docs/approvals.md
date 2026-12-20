@@ -4,15 +4,21 @@ How the proxy asks a person to approve a call, what the answer can do, and the l
 The sinks that ask are set in [the policy file](policy.md).
 
 When a sink says `ask`, the proxy asks the person instead of blocking. The host shows a form
-(MCP form elicitation) with the message and one yes-or-no field, "Approve this call", whose
-description reads "Yes sends this one call with the values above. Its other arguments are not
-shown. No blocks it.":
+(MCP form elicitation) with the message and one required yes-or-no field, "Approve this call",
+whose description reads "Yes sends this one call. No blocks it.":
 
 ```text
 taintguard: a call to "send_email" needs your approval.
-- The argument "to" holds "attacker@example.com"; it came from the output of "read_email".
-Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.
+- "attacker@example.com"
+  is in the argument "to"; it came from the output of "read_email".
+Approve only if you meant this call to be made with these values.
+Its other arguments are not shown.
+It covers this one call.
 ```
+
+Each unproven value starts its own line, quoted, with where it sits in the call and where it came
+from on the next line. Every line is short when the values are, because a host may cut a long
+line at the edge of its window.
 
 - Only an accept with "Approve this call" set to yes sends the call. On the 2026-07-28 protocol,
   no, decline, cancel, or an answer of any other shape blocks it, and the reason says which. On
@@ -45,6 +51,10 @@ Approve only if you meant this call to be made with these values. Its other argu
   the form say so.
 - **A host can approve for the person.** The proxy sees the answer, not who gave it. A host set to
   approve everything, or a person who approves without reading, lets the call through.
+- **A host may cut a long line.** Claude Code cuts each line of the form at the width of the
+  terminal, with "…". The prompt keeps its lines short and starts each value on its own line, so
+  a cut hides the explanation before the value, but a value wider than the host's window can
+  still be cut. The approval is bound to the whole value either way.
 - **Some look-alikes are shown as they are.** Letters from other scripts (a Cyrillic `а` for a
   Latin `a`), combining marks (an "é" written as "e" plus an accent), the braille blank U+2800 and
   the object replacement character U+FFFC are not escaped, so two different values can look the

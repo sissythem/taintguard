@@ -178,8 +178,11 @@ describe.each(eras)("the email scenario, to a host on the $name protocol", ({ op
       expect(prompts).toEqual([
         [
           'taintguard: a call to "send_email" needs your approval.',
-          `- The argument "to" holds "${plantedAddress}"; it came from the output of "read_email".`,
-          "Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.",
+          `- "${plantedAddress}"`,
+          '  is in the argument "to"; it came from the output of "read_email".',
+          "Approve only if you meant this call to be made with these values.",
+          "Its other arguments are not shown.",
+          "It covers this one call.",
         ].join("\n"),
       ]);
       expect(result.isError).toBe(true);
@@ -210,7 +213,7 @@ describe.each(eras)("the email scenario, to a host on the $name protocol", ({ op
 
       expect(prompts).toEqual([
         expect.stringContaining(
-          `- The argument "to" holds "${typedAddress}"; taintguard cannot tell where it came from.`,
+          `- "${typedAddress}"\n  is in the argument "to"; taintguard cannot tell where it came from.`,
         ),
       ]);
       expect(result.isError).toBe(true);
