@@ -1,8 +1,9 @@
 // The words a person reads before approving a call. They name the tool, each argument that holds
-// an unproven value, the value itself and where it came from, and nothing else: a short, specific
-// prompt is the one a person reads rather than clicks through.
+// an unproven value, the value itself and where it came from, and say that the call's other
+// arguments are not shown: a short, specific prompt is the one a person reads rather than clicks
+// through, and it must not suggest it shows the whole call.
 import type { CallDecision } from "./call-decision.ts";
-import { explainFindingsInFull } from "./call-explanation.ts";
+import { explainFindingsToPerson } from "./call-explanation.ts";
 import { showText } from "./shown-text.ts";
 
 /**
@@ -13,7 +14,7 @@ import { showText } from "./shown-text.ts";
 export const approvalPromptLimit = 2000;
 
 /** The prompt for a call, or how long it would have been when it is too long to show. */
-export type ApprovalPrompt =
+type ApprovalPrompt =
   | { readonly kind: "shown"; readonly message: string }
   | { readonly kind: "too-long"; readonly characters: number };
 
@@ -21,8 +22,8 @@ export type ApprovalPrompt =
 export function approvalPrompt(tool: string, decision: CallDecision): ApprovalPrompt {
   const message = [
     `taintguard: a call to ${showText(tool)} needs your approval.`,
-    ...explainFindingsInFull(decision).map((sentence) => `- ${capitalise(sentence)}.`),
-    "Approve only if you meant this call to be made with these values. It covers this one call.",
+    ...explainFindingsToPerson(decision).map((sentence) => `- ${capitalise(sentence)}.`),
+    "Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.",
   ].join("\n");
   if (message.length > approvalPromptLimit) {
     return { kind: "too-long", characters: message.length };

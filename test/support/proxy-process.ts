@@ -47,6 +47,7 @@ export class ProxyProcess {
   private readonly child: ChildProcess;
   private readonly exit: Promise<ProxyExit>;
   private readonly pendingResponses = new Map<number, (response: unknown) => void>();
+  private readonly serverRequestAnswers = new Map<string, unknown>();
   private stderr = "";
 
   constructor(args: readonly string[]) {
@@ -83,11 +84,19 @@ export class ProxyProcess {
     return answered;
   }
 
-  /** Completes the 2025 handshake, as a host does first. */
-  async initialize(): Promise<void> {
+  /**
+   * Answers every request the proxy sends with `method` with `result`, as a host answers
+   * `elicitation/create`.
+   */
+  answerServerRequests(method: string, result: unknown): void {
+    this.serverRequestAnswers.set(method, result);
+  }
+
+  /** Completes the 2025 handshake, as a host does first, declaring `capabilities`. */
+  async initialize(capabilities: object = {}): Promise<void> {
     await this.request(0, "initialize", {
       protocolVersion: "2025-06-18",
-      capabilities: {},
+      capabilities,
       clientInfo: { name: "test-host", version: "1.0.0" },
     });
     this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
@@ -105,10 +114,22 @@ export class ProxyProcess {
   private receive(line: string): void {
     this.stdoutLines.push(line);
     const message = parseJson(line);
-    const id = responseId(message);
-    if (typeof id === "number") {
-      this.pendingResponses.get(id)?.(message);
-      this.pendingResponses.delete(id);
+    if (typeof message !== "object" || message === null || !("id" in message)) {
+      return;
+    }
+    if ("method" in message) {
+      this.answerServerRequest(message.id, message.method);
+      return;
+    }
+    if (typeof message.id === "number") {
+      this.pendingResponses.get(message.id)?.(message);
+      this.pendingResponses.delete(message.id);
+    }
+  }
+
+  private answerServerRequest(id: unknown, method: unknown): void {
+    if (typeof method === "string" && this.serverRequestAnswers.has(method)) {
+      this.send({ jsonrpc: "2.0", id, result: this.serverRequestAnswers.get(method) });
     }
   }
 }
@@ -119,10 +140,4 @@ function parseJson(line: string): unknown {
   } catch {
     return undefined;
   }
-}
-
-function responseId(message: unknown): unknown {
-  return typeof message === "object" && message !== null && "id" in message
-    ? message.id
-    : undefined;
 }

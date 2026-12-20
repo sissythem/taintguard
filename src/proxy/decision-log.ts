@@ -52,13 +52,25 @@ export type DecisionLogEntry =
       readonly kind: "approval-answer";
       /** The call the answer arrived with. */
       readonly call: ToolCall;
-      /** The id the answer named; the client chose it, so it may name nothing. */
+      /**
+       * The id the answer named. The client chose it, so it may name nothing; such an id is cut
+       * to its first `loggedIdLimit` characters.
+       */
       readonly approval: string;
+      /** The full length of an id that was cut, in UTF-16 code units. */
+      readonly approvalLength?: number;
       readonly answer: ApprovalAnswer;
       /** What the id named: see `ApprovalClaim`. */
       readonly named: ApprovalClaim["kind"];
       /** The call the named approval was asked for, when it names one. */
       readonly asked?: ToolCall;
+    }
+  | {
+      readonly kind: "approval-answers-unlogged";
+      /** The call the answers arrived with. */
+      readonly call: ToolCall;
+      /** How many more answers named nothing pending, beyond those logged one by one. */
+      readonly unknown: number;
     }
   | {
       readonly kind: "approval-dropped";

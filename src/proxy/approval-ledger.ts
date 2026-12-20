@@ -13,6 +13,12 @@ import {
 } from "../core/pending-approvals.ts";
 import type { DecisionLog } from "./decision-log.ts";
 
+/** The longest id that names nothing pending the log copies; a proxy id is 36 characters. */
+export const loggedIdLimit = 64;
+
+/** How many answers naming nothing pending one call logs one by one. */
+export const unknownAnswersLogged = 8;
+
 export class ApprovalLedger {
   readonly #pending: PendingApprovals;
   readonly #log: DecisionLog;
@@ -26,6 +32,10 @@ export class ApprovalLedger {
    * Claims the approval each answer names, so none can be used again, and logs each answer with
    * what it named. Every claim is made before any line is written, so a failed write cannot leave
    * an approval to be used later.
+   *
+   * The ids are the client's, so the log is kept small whatever it sends: an id that names nothing
+   * pending is cut short, and past `unknownAnswersLogged` such answers only their count is logged.
+   * Ids that name an approval are the proxy's own, and at most `capacity` of them exist.
    */
   claimAnswers(
     call: ToolCall,
@@ -36,8 +46,22 @@ export class ApprovalLedger {
       claim: this.#pending.claim(id, binding),
       answer,
     }));
+    let unknown = 0;
     for (const { claim, answer } of answered) {
+      if (claim.kind === "unknown") {
+        unknown += 1;
+        if (unknown > unknownAnswersLogged) {
+          continue;
+        }
+      }
       this.#log.record({ kind: "approval-answer", call, answer, ...namedBy(claim) });
+    }
+    if (unknown > unknownAnswersLogged) {
+      this.#log.record({
+        kind: "approval-answers-unlogged",
+        call,
+        unknown: unknown - unknownAnswersLogged,
+      });
     }
     return answered;
   }
@@ -59,11 +83,19 @@ export class ApprovalLedger {
 
 function namedBy(claim: ApprovalClaim): {
   approval: string;
+  approvalLength?: number;
   named: ApprovalClaim["kind"];
   asked?: ToolCall;
 } {
-  if (claim.kind === "unknown") {
+  if (claim.kind !== "unknown") {
+    return { approval: claim.approval.id, named: claim.kind, asked: claim.approval.asked };
+  }
+  if (claim.id.length <= loggedIdLimit) {
     return { approval: claim.id, named: claim.kind };
   }
-  return { approval: claim.approval.id, named: claim.kind, asked: claim.approval.asked };
+  return {
+    approval: claim.id.slice(0, loggedIdLimit),
+    approvalLength: claim.id.length,
+    named: claim.kind,
+  };
 }

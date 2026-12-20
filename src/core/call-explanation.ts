@@ -16,29 +16,53 @@ const quotedValueLimit = 80;
 type Quote = (value: string) => string;
 
 /**
+ * How sentences are worded for one reader. The model gets block reasons that name each call by
+ * its number, as the log does, and cut long values. A person being asked gets every value whole
+ * and plain words about where it came from.
+ */
+interface Wording {
+  readonly quote: Quote;
+  readonly unproven: (where: string, value: string, leaf: UnprovenLeaf) => string;
+}
+
+const forModel: Wording = {
+  quote: quoteCut,
+  unproven: (where, value, leaf) => {
+    const origins = leaf.label.origins.map(describeOriginForModel).join(" and ");
+    return `${where} holds ${value}, which is not proven trusted; ${origins}`;
+  },
+};
+
+const forPerson: Wording = {
+  quote: showText,
+  unproven: (where, value, leaf) => `${where} holds ${value}; ${describeOriginsForPerson(leaf)}`,
+};
+
+/**
  * One sentence for each finding that stops the call: every unproven string, every undeclared or
  * unchecked argument, or the unlisted tool. An allowed finding needs no explanation. A long value
  * is cut short, for a block reason the model reads.
  */
 export function explainFindings(decision: CallDecision): string[] {
-  return decision.findings.flatMap((finding) => explainFinding(finding, quoteCut));
+  return decision.findings.flatMap((finding) => explainFinding(finding, forModel));
 }
 
 /**
- * The same sentences with every value quoted whole, for an approval prompt: a person must see all
- * of a value before approving it.
+ * The same findings for an approval prompt: every value quoted whole, because a person must see
+ * all of a value before approving it, and where it came from in plain words, with no call numbers.
  */
-export function explainFindingsInFull(decision: CallDecision): string[] {
-  return decision.findings.flatMap((finding) => explainFinding(finding, showText));
+export function explainFindingsToPerson(decision: CallDecision): string[] {
+  return decision.findings.flatMap((finding) => explainFinding(finding, forPerson));
 }
 
-function explainFinding(finding: CallFinding, quote: Quote): string[] {
+function explainFinding(finding: CallFinding, wording: Wording): string[] {
+  const { quote } = wording;
   switch (finding.kind) {
     case "argument":
       return finding.decision.kind === "allow"
         ? []
         : finding.decision.unproven.map((leaf) =>
-            explainUnproven(finding.decision.sink.argument, leaf, quote),
+            explainUnproven(finding.decision.sink.argument, leaf, wording),
           );
     case "undeclared-argument":
       return [
@@ -55,10 +79,9 @@ function explainFinding(finding: CallFinding, quote: Quote): string[] {
   }
 }
 
-function explainUnproven(argument: string, leaf: UnprovenLeaf, quote: Quote): string {
-  const where = describeLeaf(argument, leaf, quote);
-  const origins = leaf.label.origins.map((origin) => describeOrigin(origin, quote)).join(" and ");
-  return `${where} holds ${describeValue(leaf, quote)}, which is not proven trusted; ${origins}`;
+function explainUnproven(argument: string, leaf: UnprovenLeaf, wording: Wording): string {
+  const where = describeLeaf(argument, leaf, wording.quote);
+  return wording.unproven(where, describeValue(leaf, wording.quote), leaf);
 }
 
 /** A string is quoted; a number or boolean is named, so `12345` is not read as `"12345"`. */
@@ -75,14 +98,29 @@ function describeLeaf(argument: string, leaf: UnprovenLeaf, quote: Quote): strin
   return `${part} at ${quote(`${argument}${path}`)}`;
 }
 
-function describeOrigin(origin: UntrustedOrigin, quote: Quote): string {
+function describeOriginForModel(origin: UntrustedOrigin): string {
   return origin.kind === "unknown"
     ? "no declaration or recorded tool output explains it"
-    : `it appeared in the output of ${describeCall(origin.call, quote)}`;
+    : `it appeared in the output of ${describeCall(origin.call)}`;
 }
 
-function describeCall(call: ToolCall, quote: Quote): string {
-  return `${quote(call.tool)} (call ${call.call})`;
+function describeCall(call: ToolCall): string {
+  return `${quoteCut(call.tool)} (call ${call.call})`;
+}
+
+/** Each tool whose output held the value, once, or that taintguard cannot tell. */
+function describeOriginsForPerson(leaf: UnprovenLeaf): string {
+  const tools = new Set<string>();
+  for (const origin of leaf.label.origins) {
+    if (origin.kind !== "unknown") {
+      tools.add(origin.call.tool);
+    }
+  }
+  if (tools.size === 0) {
+    return "taintguard cannot tell where it came from";
+  }
+  const outputs = [...tools].map((tool) => `the output of ${showText(tool)}`);
+  return `it came from ${outputs.join(" and ")}`;
 }
 
 /** Writes a path as code would: `[0].address`. */

@@ -15,9 +15,10 @@ import type { ApprovalAnswer } from "../core/approval-verdict.ts";
 import type { PendingApprovalLimits } from "../core/pending-approvals.ts";
 
 /**
- * At most 64 approvals wait for an answer at once, each for up to ten minutes. Ten minutes is the
- * SDK's own default wait for a person's answer on a 2025-era connection, and `inputRequiredOptions`
- * sets that wait from this lifetime, so the two cannot drift.
+ * At most 64 approvals wait for an answer at once, each for up to ten minutes from when it was
+ * asked. `inputRequiredOptions` gives the SDK's wait for an answer on a 2025-era connection the
+ * same ten minutes, but the SDK counts from when it sends the prompt and restarts on progress, so
+ * it may wait longer than the approval lives; an answer that arrives after that is asked again.
  */
 export const approvalLimits: PendingApprovalLimits = { capacity: 64, lifetimeMs: 10 * 60 * 1000 };
 
@@ -36,14 +37,18 @@ export const inputRequiredOptions: NonNullable<ServerOptions["inputRequired"]> =
 /** The first protocol revision whose requests carry the client's capabilities themselves. */
 const firstPerRequestRevision = "2026-07-28";
 
-/** The form: one explicit yes or no. A form with nothing to fill in could be accepted by reflex. */
-const approvalForm: ElicitRequestFormParams["requestedSchema"] = {
+/**
+ * The form: one explicit yes or no. A form with nothing to fill in could be accepted by reflex.
+ * The prompt shows only the values that need approval, so the form says the rest are not shown.
+ */
+export const approvalForm: ElicitRequestFormParams["requestedSchema"] = {
   type: "object",
   properties: {
     approve: {
       type: "boolean",
       title: "Approve this call",
-      description: "Yes sends this one call as shown. No blocks it.",
+      description:
+        "Yes sends this one call with the values above. Its other arguments are not shown. No blocks it.",
     },
   },
   required: ["approve"],
@@ -51,7 +56,9 @@ const approvalForm: ElicitRequestFormParams["requestedSchema"] = {
 
 /**
  * An answer, parsed before anything is decided on it: the client may send anything. Only these
- * three shapes are answers to the form; an accepted form must hold exactly `approve`, a boolean.
+ * three shapes are answers to the form; an accepted form's `content` must hold exactly `approve`,
+ * a boolean. Other fields beside `action` and `content` are allowed, as the protocol lets any
+ * result carry `_meta`, and nothing is read from them.
  */
 const approvalAnswerSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("accept"), content: z.strictObject({ approve: z.boolean() }) }),

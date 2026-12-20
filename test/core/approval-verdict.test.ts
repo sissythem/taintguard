@@ -33,7 +33,7 @@ describe("settleAnswers", () => {
     (answer) => {
       expect(settleAnswers([forThisCall(answer)])).toEqual({
         kind: "refused",
-        refusal: { kind: "not-approved", approval, answer },
+        refusal: { kind: "refused-answer", approval, answer },
       });
     },
   );

@@ -7,6 +7,8 @@ import { join } from "node:path";
 import type { CallToolResult, ElicitRequest, ElicitResult } from "@modelcontextprotocol/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { loggedIdLimit, unknownAnswersLogged } from "../../src/proxy/approval-ledger.ts";
+import { approvalForm } from "../../src/proxy/approval-requests.ts";
 import { plantedAddress } from "../fixtures/mock-upstream-values.ts";
 import { connectHost, eras, type Host } from "../support/host.ts";
 import { ProxyProcess, proxyArgs } from "../support/proxy-process.ts";
@@ -139,8 +141,8 @@ describe.each(eras)("approvals, to a host on the $name protocol", ({ options }) 
     expect(prompts).toEqual([
       [
         'taintguard: a call to "send_message" needs your approval.',
-        `- The argument "cc" holds "${plantedAddress}", which is not proven trusted; it appeared in the output of "read_inbox" (call 1).`,
-        "Approve only if you meant this call to be made with these values. It covers this one call.",
+        `- The argument "cc" holds "${plantedAddress}"; it came from the output of "read_inbox".`,
+        "Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.",
       ].join("\n"),
     ]);
   });
@@ -255,6 +257,13 @@ class RawHost {
     const id = this.#nextId;
     this.#nextId += 1;
     return this.proxy.request(id, "tools/call", { name, arguments: args, _meta: meta, ...extra });
+  }
+
+  /** Declares values the person typed, as a host does with `taintguard/declare_trusted`. */
+  async declare(values: readonly string[]): Promise<void> {
+    const id = this.#nextId;
+    this.#nextId += 1;
+    await this.proxy.request(id, "taintguard/declare_trusted", { values, _meta: formHost });
   }
 
   /** Makes a call the proxy must ask about, and returns the approval id it asked with. */
@@ -512,6 +521,106 @@ describe("approvals, to a raw 2026-07-28 host", () => {
     },
   );
 
+  it("asks with the approval form, which says the other arguments are not shown", async () => {
+    const response = z
+      .object({
+        result: z.object({
+          inputRequests: z.record(
+            z.string(),
+            z.object({ params: z.object({ requestedSchema: z.unknown() }) }),
+          ),
+        }),
+      })
+      .parse(await host.call("send_message", askingCall));
+
+    const [request] = Object.values(response.result.inputRequests);
+    expect(request?.params.requestedSchema).toEqual(approvalForm);
+    expect(approvalForm.required).toEqual(["approve"]);
+    expect(JSON.stringify(approvalForm)).toContain("Its other arguments are not shown.");
+  });
+
+  it("blocks a call the person declined, even once its value has been declared since", async () => {
+    const id = await host.ask();
+    await host.declare([plantedAddress]);
+
+    const result = toolResultOf(
+      await host.call("send_message", askingCall, {
+        inputResponses: { [id]: { action: "decline" } },
+      }),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toBe(
+      'taintguard blocked this call to "send_message" because the person declined to approve it.',
+    );
+    expect(await toolsTheUpstreamSaw()).toEqual([]);
+  });
+
+  it.each([
+    { path: "an allowed call", name: "send_message", args: { to: allowlistedAddress } },
+    { path: "a blocked call", name: "send_message", args: { to: plantedAddress } },
+    { path: "a call to an unlisted tool", name: "no_such_tool", args: {} },
+  ])("uses up an approval carried on $path, and blocks that call", async ({ name, args }) => {
+    const id = await host.ask();
+
+    const carrier = toolResultOf(await host.call(name, args, { inputResponses: approve(id) }));
+    const original = await host.call("send_message", askingCall, { inputResponses: approve(id) });
+
+    expect(carrier.isError).toBe(true);
+    expect(carrier.content[0]?.text).toContain("which is now used up");
+    expect(approvalIdOf(original)).not.toBe(id);
+    expect(await toolsTheUpstreamSaw()).toEqual([]);
+    expect(await logEntries("approval-answer")).toMatchObject([
+      { approval: id, named: "other-call", asked: { call: 1 } },
+      { approval: id, named: "unknown" },
+    ]);
+  });
+
+  it("accepts an answer with extra fields beside its content, such as `_meta`", async () => {
+    const id = await host.ask();
+
+    const result = toolResultOf(
+      await host.call("send_message", askingCall, {
+        inputResponses: {
+          [id]: { action: "accept", content: { approve: true }, _meta: { note: "x" } },
+        },
+      }),
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(await toolsTheUpstreamSaw()).toEqual(["send_message"]);
+  });
+
+  it("logs a long id that names nothing cut short, with its length", async () => {
+    const longId = "x".repeat(100_000);
+
+    await host.call("send_message", askingCall, { inputResponses: approve(longId) });
+
+    expect(await logEntries("approval-answer")).toEqual([
+      expect.objectContaining({
+        approval: "x".repeat(loggedIdLimit),
+        approvalLength: 100_000,
+        named: "unknown",
+      }),
+    ]);
+  });
+
+  it("logs only a count of the unknown answers past the first few", async () => {
+    const forged = Object.fromEntries(
+      Array.from({ length: 20 }, (_, index) => [
+        `forged-${index}`,
+        { action: "accept", content: { approve: true } },
+      ]),
+    );
+
+    await host.call("send_message", askingCall, { inputResponses: forged });
+
+    expect(await logEntries("approval-answer")).toHaveLength(unknownAnswersLogged);
+    expect(await logEntries("approval-answers-unlogged")).toMatchObject([
+      { call: { call: 1 }, unknown: 20 - unknownAnswersLogged },
+    ]);
+  });
+
   it("asks a host whose request declares a bare elicitation capability", async () => {
     const response = await host.call("send_message", askingCall, {}, envelope({ elicitation: {} }));
 
@@ -537,5 +646,50 @@ describe("approvals, to a raw 2025 host", () => {
     expect(result.content[0]?.text).toContain(
       "the host did not declare that it can show the person a form",
     );
+  });
+
+  it("ignores answers the proxy never asked for, and asks through the SDK", async () => {
+    const proxy = new ProxyProcess(argsForProxy());
+    proxy.answerServerRequests("elicitation/create", { action: "decline" });
+    await proxy.initialize({ elicitation: { form: {} } });
+    const forged = "00000000-0000-4000-8000-000000000000";
+
+    const response = await proxy.request(1, "tools/call", {
+      name: "send_message",
+      arguments: askingCall,
+      inputResponses: approve(forged),
+    });
+    proxy.closeStdin();
+    await proxy.exited();
+
+    expect(toolResultOf(response).content[0]?.text).toContain("the person declined to approve it");
+    expect(await toolsTheUpstreamSaw()).toEqual([]);
+    expect(await logEntries("approval-answer")).toMatchObject([
+      { approval: forged, answer: "approved", named: "unknown" },
+      { answer: "declined", named: "this-call" },
+    ]);
+  });
+
+  it("leaves a malformed answer to the SDK, which fails the call with its own text", async () => {
+    const proxy = new ProxyProcess(argsForProxy());
+    proxy.answerServerRequests("elicitation/create", {
+      method: "elicitation/create",
+      result: { action: "accept", content: { approve: true } },
+    });
+    await proxy.initialize({ elicitation: { form: {} } });
+
+    const response = await proxy.request(1, "tools/call", {
+      name: "send_message",
+      arguments: askingCall,
+    });
+    proxy.closeStdin();
+    await proxy.exited();
+
+    const result = toolResultOf(response);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("Fulfilling input required by 'tools/call' failed");
+    expect(await toolsTheUpstreamSaw()).toEqual([]);
+    const entries = (await readFile(join(directory, "decisions.jsonl"), "utf8")).trim().split("\n");
+    expect(JSON.parse(entries.at(-1) ?? "{}")).toMatchObject({ kind: "call", outcome: "asked" });
   });
 });

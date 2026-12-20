@@ -12,9 +12,11 @@ const unclearCharacter =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]|[^\S ]/gu;
 
 /**
- * Quotes a value so a reader sees every character it holds: as JSON, with each character that
- * could hide or disguise text also escaped, as `\u{200b}`. Two different values never quote the
- * same.
+ * Quotes a value so a reader sees the characters that would otherwise draw nothing, reorder the
+ * text or pass for a space: as JSON, with each such character escaped, as `\u{200b}`. Two different
+ * values never quote to the same text, but they can still look alike: letters from other scripts
+ * (a Cyrillic `а`), combining marks (an "é" written as "e" plus an accent) and characters that draw
+ * as blank or as a box, such as U+2800 and U+FFFC, are shown as they are.
  */
 export function showText(value: string): string {
   return JSON.stringify(value).replace(unclearCharacter, escapeCodePoint);

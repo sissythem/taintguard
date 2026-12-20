@@ -24,9 +24,9 @@ describe("approvalPrompt", () => {
       kind: "shown",
       message: [
         'taintguard: a call to "send_message" needs your approval.',
-        '- The value at "cc[0]" holds "attacker@example.com", which is not proven trusted; it appeared in the output of "read_inbox" (call 3).',
-        '- The value at "cc[1]" holds "spy@example.net", which is not proven trusted; no declaration or recorded tool output explains it.',
-        "Approve only if you meant this call to be made with these values. It covers this one call.",
+        '- The value at "cc[0]" holds "attacker@example.com"; it came from the output of "read_inbox".',
+        '- The value at "cc[1]" holds "spy@example.net"; taintguard cannot tell where it came from.',
+        "Approve only if you meant this call to be made with these values. Its other arguments are not shown. It covers this one call.",
       ].join("\n"),
     });
   });
@@ -53,5 +53,20 @@ describe("approvalPrompt", () => {
 
     expect(prompt).toEqual({ kind: "too-long", characters: expect.any(Number) });
     expect(prompt.kind === "too-long" && prompt.characters).toBeGreaterThan(approvalPromptLimit);
+  });
+
+  it("asks with a prompt of exactly the limit, and blocks one character over it", () => {
+    const lengthFor = (value: string) => {
+      const prompt = approvalPrompt("send_message", askAbout(value));
+      return prompt.kind === "shown" ? prompt.message.length : prompt.characters;
+    };
+    const fitting = "a".repeat(approvalPromptLimit - lengthFor(""));
+
+    expect(approvalPrompt("send_message", askAbout(fitting))).toMatchObject({ kind: "shown" });
+    expect(lengthFor(fitting)).toBe(approvalPromptLimit);
+    expect(approvalPrompt("send_message", askAbout(`${fitting}a`))).toEqual({
+      kind: "too-long",
+      characters: approvalPromptLimit + 1,
+    });
   });
 });

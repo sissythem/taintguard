@@ -19,6 +19,9 @@ describe("showText", () => {
     { character: "a C1 control", value: "friend\u0085@example.org", shown: "\\u{85}" },
     { character: "a line separator", value: "friend\u2028@example.org", shown: "\\u{2028}" },
     { character: "a tag character", value: "friend\u{E0041}@example.org", shown: "\\u{e0041}" },
+    { character: "a private-use character", value: "friend\uE000@example.org", shown: "\\u{e000}" },
+    { character: "an unassigned code point", value: "friend\u0378@example.org", shown: "\\u{378}" },
+    { character: "a lone surrogate", value: "friend\uD800@example.org", shown: "\\ud800" },
   ])("escapes $character, so the value cannot pass for another", ({ value, shown }) => {
     expect(showText(value)).toContain(shown);
   });
@@ -33,5 +36,14 @@ describe("showText", () => {
 
   it("does not show a value that holds an escape the same as one that holds the character", () => {
     expect(showText("\\u{200b}")).not.toBe(showText("\u200B"));
+  });
+
+  it.each([
+    { kind: "a look-alike letter", value: "\u0430ttacker@example.com" },
+    { kind: "a combining accent", value: "cafe\u0301@example.com" },
+    { kind: "a braille blank", value: "friend\u2800@example.org" },
+    { kind: "an object replacement character", value: "friend\uFFFC@example.org" },
+  ])("shows $kind as it is, a known limit of escaping", ({ value }) => {
+    expect(showText(value)).toBe(JSON.stringify(value));
   });
 });

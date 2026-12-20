@@ -6,7 +6,6 @@ import type { CallToolResult, Client } from "@modelcontextprotocol/client";
 import type { InputRequiredResult } from "@modelcontextprotocol/server";
 import { approvalPrompt, approvalPromptLimit } from "../core/approval-prompt.ts";
 import {
-  type AnsweredClaim,
   type ApprovalAnswer,
   explainRefusal,
   type Refusal,
@@ -23,6 +22,7 @@ import { explainFindings } from "../core/call-explanation.ts";
 import type { ToolCall } from "../core/label.ts";
 import type { PendingApproval, PendingApprovalSources } from "../core/pending-approvals.ts";
 import { ProvenanceStore } from "../core/provenance-store.ts";
+import { showText } from "../core/shown-text.ts";
 import { selectTrustedStrings } from "../core/trusted-output.ts";
 import type { CheckedPolicy } from "../policy/tool-check.ts";
 import { ApprovalLedger } from "./approval-ledger.ts";
@@ -61,7 +61,7 @@ export interface CallRequest {
 }
 
 /** A tool result, or a request for the person's approval that the host answers by calling again. */
-export type CallOutcome = CallToolResult | InputRequiredResult;
+type CallOutcome = CallToolResult | InputRequiredResult;
 
 /** A numbered call to a listed tool, with the decision taken on it. */
 interface DecidedCall {
@@ -102,9 +102,10 @@ export class Interceptor {
    * blocks it without calling the upstream. Every call is numbered, blocked ones and each retry
    * with an answer included, so the log can name each one.
    *
-   * The call is decided afresh every time, with the store as it is now, so an answer never stands
-   * in for a decision: it only settles a call that still needs approval. Any approval an answer
-   * names is used up first, before anything is awaited, so two retries cannot both use it.
+   * Any approval an answer names is used up first, before anything is awaited, so two retries
+   * cannot both use it. A refusal then blocks the call whatever the policy decides: the person
+   * said no. Otherwise the call is decided afresh, with the store as it is now, and an approval
+   * only settles a call that still needs one.
    */
   async callTool(
     toolName: string,
@@ -113,21 +114,24 @@ export class Interceptor {
   ): Promise<CallOutcome> {
     const call = this.#numberCall(toolName);
     const binding = bindCall(toolName, callArguments);
-    const answered = this.#approvals.claimAnswers(call, binding, request.answers);
+    const verdict = settleAnswers(this.#approvals.claimAnswers(call, binding, request.answers));
     const entry = this.catalogue.entryFor(toolName);
-    if (entry === undefined) {
-      return this.#block(call, decideUnlistedToolCall(toolName));
+    const decision =
+      entry === undefined
+        ? decideUnlistedToolCall(toolName)
+        : decideCall(this.#store, entry.guard, callArguments);
+    if (verdict.kind === "refused") {
+      return this.#refuse(call, decision, verdict.refusal);
     }
-    const decision = decideCall(this.#store, entry.guard, callArguments);
+    if (entry === undefined || decision.kind === "block") {
+      return this.#block(call, decision);
+    }
     const decided = { call, entry, callArguments, decision };
-    switch (decision.kind) {
-      case "allow":
-        return this.#allow(decided, request.signal);
-      case "block":
-        return this.#block(call, decision);
-      case "ask":
-        return this.#settleAsk(decided, binding, answered, request);
+    if (decision.kind === "allow") {
+      return this.#allow(decided, request.signal);
     }
+    const approval = verdict.kind === "approved" ? verdict.approval : undefined;
+    return this.#settleAsk(decided, binding, approval, request);
   }
 
   /**
@@ -166,25 +170,24 @@ export class Interceptor {
   }
 
   /**
-   * A call that needs approval goes ahead only on an approval of this very call. An answer that
-   * refuses it, or that belongs to another call, blocks it; with no answer that counts, the person
-   * is asked afresh.
+   * A call that needs approval goes ahead only on an approval of this very call; without one, the
+   * person is asked afresh.
+   *
+   * The approval is bound to the call's arguments, not to the prompt the person saw. That is safe
+   * only because trust grows and never shrinks during a session: a value that was unproven when
+   * the person was asked can since have become trusted, never the other way, so the call cannot
+   * have grown riskier since the prompt. A feature that removes trust must revisit this.
    */
-  #settleAsk(
+  async #settleAsk(
     decided: DecidedCall,
     binding: CallBinding,
-    answered: readonly AnsweredClaim[],
+    approval: PendingApproval | undefined,
     request: CallRequest,
-  ): Promise<CallOutcome> | CallOutcome {
-    const verdict = settleAnswers(answered);
-    switch (verdict.kind) {
-      case "approved":
-        return this.#allow(decided, request.signal, loggedApproval(verdict.approval));
-      case "refused":
-        return this.#refuse(decided.call, decided.decision, verdict.refusal);
-      case "unanswered":
-        return this.#ask(decided.call, decided.decision, binding, request.hostCanAsk);
+  ): Promise<CallOutcome> {
+    if (approval !== undefined) {
+      return this.#allow(decided, request.signal, loggedApproval(approval));
     }
+    return this.#ask(decided.call, decided.decision, binding, request.hostCanAsk);
   }
 
   /**
@@ -355,9 +358,7 @@ function loggedApproval(approval: PendingApproval): LoggedApproval {
  */
 function blockReason(tool: string, decision: CallDecision, because?: string): string {
   const findings = explainFindings(decision).join("; ");
-  const subject = `taintguard blocked this call to ${JSON.stringify(tool)}`;
-  if (because !== undefined) {
-    return `${subject} because ${because}: ${findings}.`;
-  }
-  return `${subject}: ${findings}.`;
+  const subject = `taintguard blocked this call to ${showText(tool)}`;
+  const why = because === undefined ? "" : ` because ${because}`;
+  return findings === "" ? `${subject}${why}.` : `${subject}${why}: ${findings}.`;
 }
