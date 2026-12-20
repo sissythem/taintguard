@@ -1,7 +1,18 @@
-// The interceptor decides each tool call against the policy before it reaches the upstream, and
-// records what each allowed call returns. It holds the session's state: one provenance store and
-// one call counter for the whole proxy process.
+// The interceptor decides each tool call against the policy before it reaches the upstream, asks
+// a person when the policy says to, and records what each allowed call returns. It holds the
+// session's state: one provenance store, the pending approvals and one call counter for the whole
+// proxy process.
 import type { CallToolResult, Client } from "@modelcontextprotocol/client";
+import type { InputRequiredResult } from "@modelcontextprotocol/server";
+import { approvalPrompt, approvalPromptLimit } from "../core/approval-prompt.ts";
+import {
+  type AnsweredClaim,
+  type ApprovalAnswer,
+  explainRefusal,
+  type Refusal,
+  settleAnswers,
+} from "../core/approval-verdict.ts";
+import { bindCall, type CallBinding } from "../core/call-binding.ts";
 import {
   type CallArguments,
   type CallDecision,
@@ -10,10 +21,13 @@ import {
 } from "../core/call-decision.ts";
 import { explainFindings } from "../core/call-explanation.ts";
 import type { ToolCall } from "../core/label.ts";
+import type { PendingApproval, PendingApprovalSources } from "../core/pending-approvals.ts";
 import { ProvenanceStore } from "../core/provenance-store.ts";
 import { selectTrustedStrings } from "../core/trusted-output.ts";
 import type { CheckedPolicy } from "../policy/tool-check.ts";
-import type { DecisionLog } from "./decision-log.ts";
+import { ApprovalLedger } from "./approval-ledger.ts";
+import { approvalLimits, askForApproval } from "./approval-requests.ts";
+import type { ApprovalProblem, DecisionLog, LoggedApproval } from "./decision-log.ts";
 import { type CatalogueEntry, ToolCatalogue } from "./tool-catalogue.ts";
 import { trustedCandidatesOf, untrustedTextOf } from "./tool-result-text.ts";
 
@@ -33,12 +47,35 @@ export interface InterceptorSetup {
   readonly policyFile: string;
   readonly upstream: UpstreamRequester;
   readonly log: DecisionLog;
+  /** The clock and the source of approval ids no client can guess. */
+  readonly approvalSources: PendingApprovalSources;
+}
+
+/** What a `tools/call` request brings besides the tool and its arguments. */
+export interface CallRequest {
+  readonly signal: AbortSignal;
+  /** The answers the request carries, by the approval id each names. */
+  readonly answers: ReadonlyMap<string, ApprovalAnswer>;
+  /** Whether the host declared that it can show the person a form. */
+  readonly hostCanAsk: boolean;
+}
+
+/** A tool result, or a request for the person's approval that the host answers by calling again. */
+export type CallOutcome = CallToolResult | InputRequiredResult;
+
+/** A numbered call to a listed tool, with the decision taken on it. */
+interface DecidedCall {
+  readonly call: ToolCall;
+  readonly entry: CatalogueEntry;
+  readonly callArguments: CallArguments;
+  readonly decision: CallDecision;
 }
 
 export class Interceptor {
   readonly catalogue: ToolCatalogue;
   readonly #upstream: UpstreamRequester;
   readonly #log: DecisionLog;
+  readonly #approvals: ApprovalLedger;
   readonly #store = new ProvenanceStore({ untrustedCharacterLimit });
   #callCount = 0;
 
@@ -48,6 +85,7 @@ export class Interceptor {
     this.catalogue = new ToolCatalogue(checked);
     this.#upstream = setup.upstream;
     this.#log = setup.log;
+    this.#approvals = new ApprovalLedger(setup.log, approvalLimits, setup.approvalSources);
     this.#log.record({
       kind: "started",
       policy: setup.policyFile,
@@ -60,33 +98,36 @@ export class Interceptor {
   }
 
   /**
-   * Decides a call, then forwards it and records its output, or blocks it without calling the
-   * upstream. Every call is numbered, blocked ones included, so the log can name each one.
+   * Decides a call, then forwards it and records its output, asks the person to approve it, or
+   * blocks it without calling the upstream. Every call is numbered, blocked ones and each retry
+   * with an answer included, so the log can name each one.
+   *
+   * The call is decided afresh every time, with the store as it is now, so an answer never stands
+   * in for a decision: it only settles a call that still needs approval. Any approval an answer
+   * names is used up first, before anything is awaited, so two retries cannot both use it.
    */
   async callTool(
     toolName: string,
     callArguments: CallArguments,
-    signal: AbortSignal,
-  ): Promise<CallToolResult> {
+    request: CallRequest,
+  ): Promise<CallOutcome> {
     const call = this.#numberCall(toolName);
+    const binding = bindCall(toolName, callArguments);
+    const answered = this.#approvals.claimAnswers(call, binding, request.answers);
     const entry = this.catalogue.entryFor(toolName);
     if (entry === undefined) {
       return this.#block(call, decideUnlistedToolCall(toolName));
     }
     const decision = decideCall(this.#store, entry.guard, callArguments);
-    if (decision.kind !== "allow") {
-      return this.#block(call, decision);
+    const decided = { call, entry, callArguments, decision };
+    switch (decision.kind) {
+      case "allow":
+        return this.#allow(decided, request.signal);
+      case "block":
+        return this.#block(call, decision);
+      case "ask":
+        return this.#settleAsk(decided, binding, answered, request);
     }
-    this.#log.record({
-      kind: "call",
-      call,
-      decision: "allow",
-      outcome: "allowed",
-      findings: decision.findings,
-    });
-    const result = await this.#forward(toolName, callArguments, signal);
-    this.#recordOutput(call, entry, callArguments, result);
-    return result;
   }
 
   /**
@@ -105,12 +146,111 @@ export class Interceptor {
     return { tool, call: this.#callCount };
   }
 
+  /** Logs the call as allowed, then forwards it and records what it returns. */
+  async #allow(
+    { call, entry, callArguments, decision }: DecidedCall,
+    signal: AbortSignal,
+    approval?: LoggedApproval,
+  ): Promise<CallToolResult> {
+    this.#log.record({
+      kind: "call",
+      call,
+      decision: decision.kind,
+      outcome: "allowed",
+      findings: decision.findings,
+      ...(approval === undefined ? {} : { approval }),
+    });
+    const result = await this.#forward(call.tool, callArguments, signal);
+    this.#recordOutput(call, entry, callArguments, result);
+    return result;
+  }
+
   /**
-   * Answers a call the upstream never sees with a tool error the model can relay. Until approvals
-   * are built, a call that needs one is blocked too, and its log line still says `ask`.
+   * A call that needs approval goes ahead only on an approval of this very call. An answer that
+   * refuses it, or that belongs to another call, blocks it; with no answer that counts, the person
+   * is asked afresh.
    */
+  #settleAsk(
+    decided: DecidedCall,
+    binding: CallBinding,
+    answered: readonly AnsweredClaim[],
+    request: CallRequest,
+  ): Promise<CallOutcome> | CallOutcome {
+    const verdict = settleAnswers(answered);
+    switch (verdict.kind) {
+      case "approved":
+        return this.#allow(decided, request.signal, loggedApproval(verdict.approval));
+      case "refused":
+        return this.#refuse(decided.call, decided.decision, verdict.refusal);
+      case "unanswered":
+        return this.#ask(decided.call, decided.decision, binding, request.hostCanAsk);
+    }
+  }
+
+  /**
+   * Asks the person, when the host can show them a form, the call can be bound to the approval,
+   * and the prompt can show every value whole. Otherwise the call is blocked and the reason says
+   * which of these failed.
+   */
+  #ask(
+    call: ToolCall,
+    decision: CallDecision,
+    binding: CallBinding,
+    hostCanAsk: boolean,
+  ): CallOutcome {
+    if (!hostCanAsk) {
+      return this.#blockUnasked(call, decision, "host-cannot-ask", hostCannotAskReason);
+    }
+    if (binding.kind === "unbindable") {
+      return this.#blockUnasked(call, decision, "unbindable", unbindableReason(binding.problem));
+    }
+    const prompt = approvalPrompt(call.tool, decision);
+    if (prompt.kind === "too-long") {
+      return this.#blockUnasked(
+        call,
+        decision,
+        "prompt-too-long",
+        tooLongReason(prompt.characters),
+      );
+    }
+    const approval = this.#approvals.add(call, binding.key);
+    this.#log.record({
+      kind: "call",
+      call,
+      decision: decision.kind,
+      outcome: "asked",
+      findings: decision.findings,
+      approval: loggedApproval(approval),
+    });
+    return askForApproval(approval.id, prompt.message);
+  }
+
+  /** Answers a call the upstream never sees with a tool error the model can relay. */
   #block(call: ToolCall, decision: CallDecision): CallToolResult {
-    const reason = blockReason(call.tool, decision);
+    return this.#blockWith(call, decision, blockReason(call.tool, decision));
+  }
+
+  #refuse(call: ToolCall, decision: CallDecision, refusal: Refusal): CallToolResult {
+    const reason = blockReason(call.tool, decision, explainRefusal(refusal));
+    return this.#blockWith(call, decision, reason, { approval: loggedApproval(refusal.approval) });
+  }
+
+  #blockUnasked(
+    call: ToolCall,
+    decision: CallDecision,
+    approvalProblem: ApprovalProblem,
+    because: string,
+  ): CallToolResult {
+    const reason = blockReason(call.tool, decision, `it needs a person's approval, and ${because}`);
+    return this.#blockWith(call, decision, reason, { approvalProblem });
+  }
+
+  #blockWith(
+    call: ToolCall,
+    decision: CallDecision,
+    reason: string,
+    approvalDetail: { approval?: LoggedApproval; approvalProblem?: ApprovalProblem } = {},
+  ): CallToolResult {
     this.#log.record({
       kind: "call",
       call,
@@ -118,6 +258,7 @@ export class Interceptor {
       outcome: "blocked",
       reason,
       findings: decision.findings,
+      ...approvalDetail,
     });
     return { content: [{ type: "text", text: reason }], isError: true };
   }
@@ -193,15 +334,30 @@ export class Interceptor {
   }
 }
 
+const hostCannotAskReason =
+  "the host did not declare that it can show the person a form (MCP form elicitation), so taintguard cannot ask";
+
+function unbindableReason(problem: string): string {
+  return `${problem}, too deep to tie an approval to`;
+}
+
+function tooLongReason(characters: number): string {
+  return `its approval prompt would be ${characters} characters long, more than the ${approvalPromptLimit} a prompt may show; taintguard never cuts a value short in a prompt`;
+}
+
+function loggedApproval(approval: PendingApproval): LoggedApproval {
+  return { id: approval.id, asked: approval.asked };
+}
+
 /**
- * What the model is told about a blocked call. An `ask` decision says the call needs a person's
- * approval, which this version cannot ask for yet, so the model can tell the person why.
+ * What the model is told about a blocked call: the tool, why it was blocked when that is more than
+ * its findings, and one sentence per finding.
  */
-function blockReason(tool: string, decision: CallDecision): string {
+function blockReason(tool: string, decision: CallDecision, because?: string): string {
   const findings = explainFindings(decision).join("; ");
   const subject = `taintguard blocked this call to ${JSON.stringify(tool)}`;
-  if (decision.kind === "ask") {
-    return `${subject} because it needs a person's approval, and this version of taintguard cannot ask for one yet: ${findings}.`;
+  if (because !== undefined) {
+    return `${subject} because ${because}: ${findings}.`;
   }
   return `${subject}: ${findings}.`;
 }

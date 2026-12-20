@@ -220,17 +220,6 @@ describe.each(eras)("the interceptor, to a host on the $name protocol", ({ optio
       });
     });
 
-    it("an unproven address at a sink that asks, until approvals are built", async () => {
-      const result = await call("send_message", { to: allowlistedAddress, cc: plantedAddress });
-
-      expect(result.isError).toBe(true);
-      expect(textOf(result)).toContain(
-        "because it needs a person's approval, and this version of taintguard cannot ask for one yet",
-      );
-      expect(await toolsTheUpstreamSaw()).toEqual([]);
-      expect(await lastCallLogged()).toMatchObject({ decision: "ask", outcome: "blocked" });
-    });
-
     it.each(["send_message\u200B", "Send_Message", "no_such_tool"])(
       "a call to %j, which was not in the tool list checked at start-up",
       async (name) => {

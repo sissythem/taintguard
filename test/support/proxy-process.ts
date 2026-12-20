@@ -46,7 +46,7 @@ export class ProxyProcess {
   readonly stdoutLines: string[] = [];
   private readonly child: ChildProcess;
   private readonly exit: Promise<ProxyExit>;
-  private readonly pendingResponses = new Map<number, () => void>();
+  private readonly pendingResponses = new Map<number, (response: unknown) => void>();
   private stderr = "";
 
   constructor(args: readonly string[]) {
@@ -67,17 +67,18 @@ export class ProxyProcess {
     this.child.stdin?.write(`${JSON.stringify(message)}\n`);
   }
 
-  /** Sends a request and resolves once a response with the same id arrives. */
-  async request(id: number, method: string, params: object = {}): Promise<void> {
+  /** Sends a request and resolves with the parsed response once one with the same id arrives. */
+  async request(id: number, method: string, params: object = {}): Promise<unknown> {
     return this.requestRaw(id, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
   }
 
   /**
    * Sends a request already written as one line of JSON, for a message `JSON.stringify` cannot
-   * build, such as one nested too deeply for it. Resolves once a response with `id` arrives.
+   * build, such as one nested too deeply for it. Resolves with the parsed response once one with
+   * `id` arrives.
    */
-  async requestRaw(id: number, line: string): Promise<void> {
-    const answered = new Promise<void>((resolve) => this.pendingResponses.set(id, resolve));
+  async requestRaw(id: number, line: string): Promise<unknown> {
+    const answered = new Promise<unknown>((resolve) => this.pendingResponses.set(id, resolve));
     this.child.stdin?.write(`${line}\n`);
     return answered;
   }
@@ -106,7 +107,7 @@ export class ProxyProcess {
     const message = parseJson(line);
     const id = responseId(message);
     if (typeof id === "number") {
-      this.pendingResponses.get(id)?.();
+      this.pendingResponses.get(id)?.(message);
       this.pendingResponses.delete(id);
     }
   }
