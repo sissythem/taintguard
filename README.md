@@ -265,5 +265,5 @@ command on every pull request. `AGENTS.md` lists the project's rules and what en
 
 ## Licence
 
-Copyright 2026 Sissy Themeli. Licensed under the Apache License, Version 2.0. See
+Licensed under the Apache License, Version 2.0. See
 [LICENSE](LICENSE).
